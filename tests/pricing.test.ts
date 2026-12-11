@@ -60,6 +60,8 @@ describe('PricingService validation (QA P-1)', () => {
     }
   });
   it('rounds half up and handles a 100% discount', () => {
+    const s0 = new PricingService({ taxBasisPoints: 0, taxInclusive: false, serviceChargeBasisPoints: 0 });
+    expect(() => s0.totals([{ productName: 'x', basePrice: 100, options: [], quantity: 1 }], { kind: 'percent', basisPoints: 12.5 })).toThrow(RangeError);
     const s = new PricingService({ taxBasisPoints: 1200, taxInclusive: false, serviceChargeBasisPoints: 0 });
     const line: CartLine = { productName: 'x', basePrice: 5, options: [], quantity: 1 };
     expect(s.totals([line]).tax).toBe(1); // 0.6 -> 1

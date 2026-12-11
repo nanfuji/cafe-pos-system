@@ -78,7 +78,7 @@ export class PricingService {
   private discountAmount(subtotal: Centavos, d?: Discount): Centavos {
     if (!d) return 0;
     if (d.kind === 'percent') {
-      if (d.basisPoints < 0 || d.basisPoints > 10000) throw new RangeError('invalid percent discount');
+      if (!Number.isInteger(d.basisPoints) || d.basisPoints < 0 || d.basisPoints > 10000) throw new RangeError('invalid percent discount');
       return mulDivRound(subtotal, d.basisPoints, 10000);
     }
     assertCentavos(d.amount, 'discount');
