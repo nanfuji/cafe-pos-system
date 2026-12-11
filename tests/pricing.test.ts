@@ -53,6 +53,20 @@ describe('PricingService', () => {
   });
 });
 
+describe('PricingService validation (QA P-1)', () => {
+  it('rejects NaN, fractional and negative rates', () => {
+    for (const bad of [NaN, 1.5, -1, Infinity]) {
+      expect(() => new PricingService({ taxBasisPoints: bad, taxInclusive: false, serviceChargeBasisPoints: 0 })).toThrow(RangeError);
+    }
+  });
+  it('rounds half up and handles a 100% discount', () => {
+    const s = new PricingService({ taxBasisPoints: 1200, taxInclusive: false, serviceChargeBasisPoints: 0 });
+    const line: CartLine = { productName: 'x', basePrice: 5, options: [], quantity: 1 };
+    expect(s.totals([line]).tax).toBe(1); // 0.6 -> 1
+    expect(s.totals([line], { kind: 'percent', basisPoints: 10000 }).total).toBe(0);
+  });
+});
+
 describe('CashPayment', () => {
   it('computes change', () => expect(CashPayment.change(38080, 50000)).toBe(11920));
   it('accepts exact payment', () => expect(CashPayment.change(100, 100)).toBe(0));

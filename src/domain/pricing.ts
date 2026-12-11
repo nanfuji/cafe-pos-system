@@ -35,8 +35,8 @@ export interface OrderTotals {
 
 export class PricingService {
   constructor(private readonly config: PricingConfig) {
-    if (config.taxBasisPoints < 0 || config.serviceChargeBasisPoints < 0) {
-      throw new RangeError('rates must be non-negative');
+    for (const r of [config.taxBasisPoints, config.serviceChargeBasisPoints]) {
+      if (!Number.isInteger(r) || r < 0) throw new RangeError('rates must be non-negative integers (basis points)');
     }
   }
 
@@ -68,6 +68,9 @@ export class PricingService {
     } else {
       tax = mulDivRound(base, rate, 10000);
       total = base + tax;
+    }
+    for (const v of [subtotal, discountAmt, serviceCharge, tax, total]) {
+      if (!Number.isSafeInteger(v)) throw new RangeError('amount out of safe range');
     }
     return { subtotal, discount: discountAmt, serviceCharge, tax, total };
   }
