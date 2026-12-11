@@ -7,8 +7,12 @@ export function assertCentavos(value: number, label = 'amount'): void {
   }
 }
 
-/** Round half up for non-negative values using integer math: round(a * num / den). */
+/** Round half up for non-negative values using exact integer math: round(a * num / den). */
 export function mulDivRound(a: Centavos, num: number, den: number): Centavos {
-  if (den <= 0) throw new RangeError('denominator must be positive');
-  return Math.floor((a * num * 2 + den) / (den * 2));
+  assertCentavos(a, 'a');
+  if (!Number.isSafeInteger(num) || num < 0) throw new RangeError('numerator must be a non-negative safe integer');
+  if (!Number.isSafeInteger(den) || den <= 0) throw new RangeError('denominator must be a positive safe integer');
+  const res = (BigInt(a) * BigInt(num) * 2n + BigInt(den)) / (BigInt(den) * 2n);
+  if (res > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('amount out of safe range');
+  return Number(res);
 }
