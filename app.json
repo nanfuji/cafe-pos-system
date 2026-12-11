@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Cafe POS",
+    "slug": "cafe-pos",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.cafepos.app"
+    },
+    "android": {
+      "package": "com.cafepos.app"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-status-bar"
+    ]
+  }
+}

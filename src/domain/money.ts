@@ -16,3 +16,14 @@ export function mulDivRound(a: Centavos, num: number, den: number): Centavos {
   if (res > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError('amount out of safe range');
   return Number(res);
 }
+
+/** Strictly parses a decimal currency string (e.g. "120.50") to centavos, or returns null. */
+export function parsePesoToCentavos(raw: string): Centavos | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ''] = trimmed.split('.');
+  const padded = frac.padEnd(2, '0');
+  const big = BigInt(whole ?? '0') * 100n + BigInt(padded);
+  if (big > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return Number(big);
+}

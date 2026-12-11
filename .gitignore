@@ -3,3 +3,17 @@ node_modules/
 .env.*
 !.env.example
 .DS_Store
+.expo/
+dist/
+web-build/
+coverage/
+ios/
+android/
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+*.orig.*
+supabase/.temp/
+supabase/.branches/

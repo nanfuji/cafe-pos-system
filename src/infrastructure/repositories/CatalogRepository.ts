@@ -1,0 +1,142 @@
+import { SupabaseClient } from '@supabase/supabase-js';
+import { normalizeError } from '../../core/errors/AppError';
+import { Centavos } from '../../domain/money';
+import { Category, OptionChoice, OptionGroup, Product } from '../../domain/entities/types';
+
+export interface CatalogSnapshot {
+  categories: Category[];
+  products: Product[];
+}
+
+export interface CreateProductInput {
+  categoryId: string | null;
+  name: string;
+  price: Centavos;
+}
+
+export interface ICatalogRepository {
+  fetchCatalog(businessId: string): Promise<CatalogSnapshot>;
+  createCategory(businessId: string, name: string, sortOrder?: number): Promise<Category>;
+  createProduct(businessId: string, input: CreateProductInput): Promise<void>;
+  archiveProduct(businessId: string, productId: string): Promise<void>;
+}
+
+export class SupabaseCatalogRepository implements ICatalogRepository {
+  constructor(private readonly db: SupabaseClient) {}
+
+  async fetchCatalog(businessId: string): Promise<CatalogSnapshot> {
+    const [catRes, prodRes, grpRes, chcRes] = await Promise.all([
+      this.db
+        .from('categories')
+        .select('id, name, sort_order')
+        .eq('business_id', businessId)
+        .is('archived_at', null)
+        .order('sort_order')
+        .order('name'),
+      this.db
+        .from('products')
+        .select('id, category_id, name, price, image_path, is_available')
+        .eq('business_id', businessId)
+        .is('archived_at', null)
+        .order('name'),
+      this.db
+        .from('option_groups')
+        .select('id, product_id, name, is_required, is_multi, sort_order')
+        .eq('business_id', businessId)
+        .order('sort_order'),
+      this.db
+        .from('option_choices')
+        .select('id, group_id, name, price_delta, is_available, sort_order')
+        .eq('business_id', businessId)
+        .eq('is_available', true)
+        .order('sort_order'),
+    ]);
+
+    if (catRes.error) throw normalizeError(catRes.error);
+    if (prodRes.error) throw normalizeError(prodRes.error);
+    if (grpRes.error) throw normalizeError(grpRes.error);
+    if (chcRes.error) throw normalizeError(chcRes.error);
+
+    const choicesByGroup = new Map<string, OptionChoice[]>();
+    for (const c of chcRes.data ?? []) {
+      const gid = String(c.group_id);
+      const list = choicesByGroup.get(gid) ?? [];
+      list.push({
+        id: String(c.id),
+        groupId: gid,
+        name: String(c.name),
+        priceDelta: Number(c.price_delta),
+        isAvailable: Boolean(c.is_available),
+        sortOrder: Number(c.sort_order),
+      });
+      choicesByGroup.set(gid, list);
+    }
+
+    const groupsByProduct = new Map<string, OptionGroup[]>();
+    for (const g of grpRes.data ?? []) {
+      const pid = String(g.product_id);
+      const gid = String(g.id);
+      const list = groupsByProduct.get(pid) ?? [];
+      list.push({
+        id: gid,
+        productId: pid,
+        name: String(g.name),
+        isRequired: Boolean(g.is_required),
+        isMulti: Boolean(g.is_multi),
+        sortOrder: Number(g.sort_order),
+        choices: choicesByGroup.get(gid) ?? [],
+      });
+      groupsByProduct.set(pid, list);
+    }
+
+    const categories: Category[] = (catRes.data ?? []).map((c) => ({
+      id: String(c.id),
+      name: String(c.name),
+      sortOrder: Number(c.sort_order),
+    }));
+
+    const products: Product[] = (prodRes.data ?? []).map((p) => {
+      const pid = String(p.id);
+      return {
+        id: pid,
+        categoryId: (p.category_id as string | null) ?? null,
+        name: String(p.name),
+        price: Number(p.price),
+        imagePath: (p.image_path as string | null) ?? null,
+        isAvailable: Boolean(p.is_available),
+        optionGroups: groupsByProduct.get(pid) ?? [],
+      };
+    });
+
+    return { categories, products };
+  }
+
+  async createCategory(businessId: string, name: string, sortOrder = 0): Promise<Category> {
+    const { data, error } = await this.db
+      .from('categories')
+      .insert({ business_id: businessId, name: name.trim(), sort_order: sortOrder })
+      .select('id, name, sort_order')
+      .single();
+    if (error) throw normalizeError(error);
+    return { id: String(data.id), name: String(data.name), sortOrder: Number(data.sort_order) };
+  }
+
+  async createProduct(businessId: string, input: CreateProductInput): Promise<void> {
+    const { error } = await this.db.from('products').insert({
+      business_id: businessId,
+      category_id: input.categoryId,
+      name: input.name.trim(),
+      price: input.price,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async archiveProduct(businessId: string, productId: string): Promise<void> {
+    const { error } = await this.db
+      .from('products')
+      .update({ archived_at: new Date().toISOString() })
+      .eq('id', productId)
+      .eq('business_id', businessId);
+    if (error) throw normalizeError(error);
+  }
+}

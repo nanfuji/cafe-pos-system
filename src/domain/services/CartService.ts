@@ -1,0 +1,102 @@
+import { Centavos } from '../money';
+import { CartLine, Discount, OrderTotals, PricingConfig, PricingService } from '../pricing';
+import { OptionChoice, Product } from '../entities/types';
+
+export interface CartItem {
+  key: string;
+  product: Product;
+  choices: OptionChoice[];
+  quantity: number;
+  note?: string;
+}
+
+export function formatCentavos(amount: Centavos, currency = 'PHP'): string {
+  const symbol = currency === 'PHP' ? '₱' : `${currency} `;
+  return `${symbol}${(amount / 100).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export class CartService {
+  private items: CartItem[] = [];
+  private discount?: Discount;
+  private pricing: PricingService;
+
+  constructor(config: PricingConfig) {
+    this.pricing = new PricingService(config);
+  }
+
+  updatePricingConfig(config: PricingConfig): void {
+    this.pricing = new PricingService(config);
+  }
+
+  getItems(): readonly CartItem[] {
+    return this.items;
+  }
+
+  getDiscount(): Discount | undefined {
+    return this.discount;
+  }
+
+  setDiscount(discount?: Discount): void {
+    this.discount = discount;
+  }
+
+  addItem(product: Product, selectedChoices: OptionChoice[], quantity = 1, note?: string): void {
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new RangeError('Quantity must be at least 1');
+    }
+
+    const chosenIds = new Set(selectedChoices.map((c) => c.id));
+    for (const group of product.optionGroups) {
+      const count = group.choices.filter((c) => chosenIds.has(c.id)).length;
+      if (group.isRequired && count === 0) {
+        throw new Error(`Please select an option for ${group.name}`);
+      }
+      if (!group.isMulti && count > 1) {
+        throw new Error(`Only one option allowed for ${group.name}`);
+      }
+    }
+
+    const sortedChoices = [...selectedChoices].sort((a, b) => a.id.localeCompare(b.id));
+    const trimmedNote = note?.trim() || undefined;
+    const key = `${product.id}:${sortedChoices.map((c) => c.id).join(',')}:${trimmedNote ?? ''}`;
+
+    const existing = this.items.find((i) => i.key === key);
+    if (existing) {
+      existing.quantity += quantity;
+    } else {
+      this.items.push({ key, product, choices: sortedChoices, quantity, note: trimmedNote });
+    }
+  }
+
+  updateQuantity(key: string, quantity: number): void {
+    if (quantity <= 0) {
+      this.items = this.items.filter((i) => i.key !== key);
+      return;
+    }
+    if (!Number.isInteger(quantity)) throw new RangeError('Quantity must be an integer');
+    const item = this.items.find((i) => i.key === key);
+    if (item) item.quantity = quantity;
+  }
+
+  clear(): void {
+    this.items = [];
+    this.discount = undefined;
+  }
+
+  totals(): OrderTotals {
+    const lines: CartLine[] = this.items.map((item) => ({
+      productName: item.product.name,
+      basePrice: item.product.price,
+      options: item.choices.map((c) => ({ name: c.name, priceDelta: c.priceDelta })),
+      quantity: item.quantity,
+    }));
+    return this.pricing.totals(lines, this.discount);
+  }
+
+  itemCount(): number {
+    return this.items.reduce((sum, i) => sum + i.quantity, 0);
+  }
+}

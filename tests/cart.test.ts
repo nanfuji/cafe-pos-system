@@ -1,0 +1,70 @@
+import { Product } from '../src/domain/entities/types';
+import { CartService, formatCentavos } from '../src/domain/services/CartService';
+
+const latte: Product = {
+  id: 'prod-1',
+  categoryId: 'cat-1',
+  name: 'Iced Spanish Latte',
+  price: 12000,
+  imagePath: null,
+  isAvailable: true,
+  optionGroups: [
+    {
+      id: 'grp-size',
+      productId: 'prod-1',
+      name: 'Size',
+      isRequired: true,
+      isMulti: false,
+      sortOrder: 1,
+      choices: [
+        { id: 'sz-reg', groupId: 'grp-size', name: 'Regular', priceDelta: 0, isAvailable: true, sortOrder: 1 },
+        { id: 'sz-lrg', groupId: 'grp-size', name: 'Large', priceDelta: 2000, isAvailable: true, sortOrder: 2 },
+      ],
+    },
+    {
+      id: 'grp-addons',
+      productId: 'prod-1',
+      name: 'Add-ons',
+      isRequired: false,
+      isMulti: true,
+      sortOrder: 2,
+      choices: [
+        { id: 'add-shot', groupId: 'grp-addons', name: 'Extra Espresso Shot', priceDelta: 3000, isAvailable: true, sortOrder: 1 },
+        { id: 'add-oat', groupId: 'grp-addons', name: 'Oat Milk', priceDelta: 2500, isAvailable: true, sortOrder: 2 },
+      ],
+    },
+  ],
+};
+
+describe('CartService', () => {
+  it('merges identical product+option lines and computes totals', () => {
+    const cart = new CartService({ taxBasisPoints: 1200, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    const large = latte.optionGroups[0]!.choices[1]!;
+    const shot = latte.optionGroups[1]!.choices[0]!;
+
+    cart.addItem(latte, [large, shot], 1);
+    cart.addItem(latte, [shot, large], 1);
+
+    expect(cart.getItems()).toHaveLength(1);
+    expect(cart.itemCount()).toBe(2);
+    expect(cart.totals().total).toBe(34000);
+  });
+
+  it('enforces required and single-select option groups', () => {
+    const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    expect(() => cart.addItem(latte, [], 1)).toThrow('Size');
+    expect(() => cart.addItem(latte, latte.optionGroups[0]!.choices, 1)).toThrow('Only one option');
+  });
+
+  it('removes item when quantity updated to 0', () => {
+    const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    cart.addItem(latte, [latte.optionGroups[0]!.choices[0]!], 2);
+    const key = cart.getItems()[0]!.key;
+    cart.updateQuantity(key, 0);
+    expect(cart.getItems()).toHaveLength(0);
+  });
+
+  it('formats PHP centavos cleanly', () => {
+    expect(formatCentavos(34000)).toBe('₱340.00');
+  });
+});
