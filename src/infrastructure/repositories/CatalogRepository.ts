@@ -14,11 +14,19 @@ export interface CreateProductInput {
   price: Centavos;
 }
 
+export interface UpdateProductInput {
+  categoryId: string | null;
+  name: string;
+  price: Centavos;
+  isAvailable: boolean;
+}
+
 export interface ICatalogRepository {
   fetchCatalog(businessId: string): Promise<CatalogSnapshot>;
   createCategory(businessId: string, name: string, sortOrder?: number): Promise<Category>;
   createProduct(businessId: string, input: CreateProductInput): Promise<void>;
-  archiveProduct(businessId: string, productId: string): Promise<void>;
+  updateProduct(businessId: string, productId: string, input: UpdateProductInput): Promise<void>;
+  archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void>;
 }
 
 export class SupabaseCatalogRepository implements ICatalogRepository {
@@ -131,12 +139,43 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
     if (error) throw normalizeError(error);
   }
 
-  async archiveProduct(businessId: string, productId: string): Promise<void> {
+  async updateProduct(businessId: string, productId: string, input: UpdateProductInput): Promise<void> {
     const { error } = await this.db
       .from('products')
-      .update({ archived_at: new Date().toISOString() })
+      .update({
+        category_id: input.categoryId,
+        name: input.name.trim(),
+        price: input.price,
+        is_available: input.isAvailable,
+      })
       .eq('id', productId)
       .eq('business_id', businessId);
     if (error) throw normalizeError(error);
+  }
+
+  async archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void> {
+    const nowIso = new Date().toISOString();
+    const { error } = await this.db
+      .from('products')
+      .update({ archived_at: nowIso })
+      .eq('id', productId)
+      .eq('business_id', businessId);
+    if (error) throw normalizeError(error);
+
+    if (categoryId) {
+      const { count, error: countErr } = await this.db
+        .from('products')
+        .select('id', { count: 'exact', head: true })
+        .eq('business_id', businessId)
+        .eq('category_id', categoryId)
+        .is('archived_at', null);
+      if (!countErr && (count ?? 0) === 0) {
+        await this.db
+          .from('categories')
+          .update({ archived_at: nowIso })
+          .eq('id', categoryId)
+          .eq('business_id', businessId);
+      }
+    }
   }
 }

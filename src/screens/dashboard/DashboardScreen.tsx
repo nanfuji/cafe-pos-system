@@ -27,7 +27,7 @@ export function DashboardScreen() {
   const { activeContext, activeBranch } = useAuth();
   const repo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
 
-  const [range, setRange] = useState<RangeKey>('today');
+  const [range, setRange] = useState<RangeKey>('7d');
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -56,6 +56,18 @@ export function DashboardScreen() {
   }, [load]);
 
   const currency = activeContext?.business.currency ?? 'PHP';
+  const maxTrend = useMemo(
+    () => Math.max(1, ...(summary?.salesTrend.map((d) => d.total) ?? [0])),
+    [summary]
+  );
+  const maxPay = useMemo(
+    () => Math.max(1, ...(summary?.paymentBreakdown.map((p) => p.total) ?? [0])),
+    [summary]
+  );
+  const maxProd = useMemo(
+    () => Math.max(1, ...(summary?.topProducts.map((t) => t.revenue) ?? [0])),
+    [summary]
+  );
 
   return (
     <Screen>
@@ -118,36 +130,94 @@ export function DashboardScreen() {
               </Card>
             </View>
 
+            {/* Sales Trend Vertical Bar Chart */}
             <Card>
-              <Text style={styles.cardTitle}>Payment Breakdown</Text>
-              {summary.paymentBreakdown.length === 0 ? (
-                <Text style={styles.empty}>No completed payments in this period.</Text>
+              <Text style={styles.cardTitle}>Daily Sales Trend</Text>
+              {summary.salesTrend.length === 0 ? (
+                <Text style={styles.empty}>No sales recorded in this period.</Text>
               ) : (
-                summary.paymentBreakdown.map((p, idx) => (
-                  <View key={`${p.method}-${p.verification}-${idx}`} style={styles.row}>
-                    <Text style={styles.rowLabel}>
-                      {p.method.toUpperCase()}
-                      {p.verification === 'manual' ? ' (Manual)' : ''} · {p.count}x
-                    </Text>
-                    <Text style={styles.rowVal}>{formatCentavos(p.total, currency)}</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.vChartWrap}>
+                    {summary.salesTrend.map((d) => {
+                      const heightPct = Math.max(8, Math.round((d.total / maxTrend) * 100));
+                      return (
+                        <View key={d.day} style={styles.vBarCol}>
+                          <Text style={styles.vBarVal} numberOfLines={1}>
+                            {formatCentavos(d.total, currency)}
+                          </Text>
+                          <View style={styles.vBarTrack}>
+                            <View style={[styles.vBarFill, { height: `${heightPct}%` }]} />
+                          </View>
+                          <Text style={styles.vBarLabel}>{d.day}</Text>
+                        </View>
+                      );
+                    })}
                   </View>
-                ))
+                </ScrollView>
               )}
             </Card>
 
+            {/* Payment Breakdown Horizontal Bar Chart */}
             <Card>
-              <Text style={styles.cardTitle}>Top Products</Text>
+              <Text style={styles.cardTitle}>Payment Method Mix</Text>
+              {summary.paymentBreakdown.length === 0 ? (
+                <Text style={styles.empty}>No completed payments in this period.</Text>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {summary.paymentBreakdown.map((p, idx) => {
+                    const pct = Math.max(4, Math.round((p.total / maxPay) * 100));
+                    return (
+                      <View key={`${p.method}-${p.verification}-${idx}`}>
+                        <View style={styles.row}>
+                          <Text style={styles.rowLabel}>
+                            {p.method.toUpperCase()}
+                            {p.verification === 'manual' ? ' (Manual)' : ''} · {p.count}x
+                          </Text>
+                          <Text style={styles.rowVal}>{formatCentavos(p.total, currency)}</Text>
+                        </View>
+                        <View style={styles.hBarTrack}>
+                          <View
+                            style={[
+                              styles.hBarFill,
+                              {
+                                width: `${pct}%`,
+                                backgroundColor:
+                                  p.method === 'cash' ? theme.colors.success : theme.colors.accent,
+                              },
+                            ]}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </Card>
+
+            {/* Top Products Horizontal Bar Chart */}
+            <Card>
+              <Text style={styles.cardTitle}>Top Selling Products</Text>
               {summary.topProducts.length === 0 ? (
                 <Text style={styles.empty}>No product sales in this period.</Text>
               ) : (
-                summary.topProducts.map((t, idx) => (
-                  <View key={`${t.productName}-${idx}`} style={styles.row}>
-                    <Text style={styles.rowLabel}>
-                      {t.productName} ({t.qty} sold)
-                    </Text>
-                    <Text style={styles.rowVal}>{formatCentavos(t.revenue, currency)}</Text>
-                  </View>
-                ))
+                <View style={{ gap: 10 }}>
+                  {summary.topProducts.map((t, idx) => {
+                    const pct = Math.max(4, Math.round((t.revenue / maxProd) * 100));
+                    return (
+                      <View key={`${t.productName}-${idx}`}>
+                        <View style={styles.row}>
+                          <Text style={styles.rowLabel}>
+                            {t.productName} ({t.qty} sold)
+                          </Text>
+                          <Text style={styles.rowVal}>{formatCentavos(t.revenue, currency)}</Text>
+                        </View>
+                        <View style={styles.hBarTrack}>
+                          <View style={[styles.hBarFill, { width: `${pct}%` }]} />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
               )}
             </Card>
           </>
@@ -178,15 +248,43 @@ const styles = StyleSheet.create({
   kpiCard: { width: '47%', flexGrow: 1 },
   kpiLabel: { fontSize: 12, color: theme.colors.textSecondary, fontWeight: '600' },
   kpiVal: { fontSize: 19, fontWeight: '700', color: theme.colors.primary, marginTop: 4 },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: theme.colors.primary, marginBottom: 8 },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.border,
+  cardTitle: { fontSize: 16, fontWeight: '700', color: theme.colors.primary, marginBottom: 10 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  rowLabel: { fontSize: 13, fontWeight: '600', color: theme.colors.textPrimary },
+  rowVal: { fontSize: 13, fontWeight: '700', color: theme.colors.accent },
+  hBarTrack: {
+    height: 10,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radii.pill,
+    overflow: 'hidden',
   },
-  rowLabel: { fontSize: 14, color: theme.colors.textPrimary },
-  rowVal: { fontSize: 14, fontWeight: '600', color: theme.colors.accent },
+  hBarFill: {
+    height: '100%',
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radii.pill,
+  },
+  vChartWrap: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 14,
+    paddingTop: 8,
+    minHeight: 150,
+  },
+  vBarCol: { alignItems: 'center', width: 58 },
+  vBarVal: { fontSize: 10, color: theme.colors.textSecondary, marginBottom: 4 },
+  vBarTrack: {
+    width: 26,
+    height: 100,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderRadius: theme.radii.sm,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  vBarFill: {
+    width: '100%',
+    backgroundColor: theme.colors.accent,
+    borderRadius: theme.radii.sm,
+  },
+  vBarLabel: { fontSize: 11, fontWeight: '600', color: theme.colors.textPrimary, marginTop: 4 },
   empty: { fontSize: 13, color: theme.colors.textSecondary },
 });

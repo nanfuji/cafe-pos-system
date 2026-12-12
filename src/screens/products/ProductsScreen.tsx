@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { parsePesoToCentavos } from '../../domain/money';
@@ -9,6 +20,8 @@ import { SupabaseCatalogRepository } from '../../infrastructure/repositories/Cat
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
+
+const NEW_CAT_SENTINEL = '__new__';
 
 export function ProductsScreen() {
   const { activeContext, hasPermission } = useAuth();
@@ -20,10 +33,13 @@ export function ProductsScreen() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [addOpen, setAddOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [name, setName] = useState('');
   const [priceInput, setPriceInput] = useState('');
-  const [categoryName, setCategoryName] = useState('');
+  const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -46,7 +62,29 @@ export function ProductsScreen() {
     void load();
   }, [load]);
 
-  const handleCreate = async () => {
+  const openCreateModal = () => {
+    setEditingProduct(null);
+    setName('');
+    setPriceInput('');
+    setSelectedCatId(categories[0]?.id ?? null);
+    setNewCategoryName('');
+    setIsAvailable(true);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (product: Product) => {
+    setEditingProduct(product);
+    setName(product.name);
+    setPriceInput((product.price / 100).toFixed(2));
+    setSelectedCatId(product.categoryId);
+    setNewCategoryName('');
+    setIsAvailable(product.isAvailable);
+    setFormError(null);
+    setModalOpen(true);
+  };
+
+  const handleSave = async () => {
     if (!activeContext) return;
     setFormError(null);
     const priceCentavos = parsePesoToCentavos(priceInput);
@@ -61,27 +99,40 @@ export function ProductsScreen() {
 
     setBusy(true);
     try {
-      let catId: string | null = null;
-      if (categoryName.trim()) {
+      let resolvedCatId: string | null = selectedCatId === NEW_CAT_SENTINEL ? null : selectedCatId;
+      if (selectedCatId === NEW_CAT_SENTINEL) {
+        const trimmedCat = newCategoryName.trim();
+        if (!trimmedCat) {
+          setFormError('Enter a new category name or choose an existing category.');
+          setBusy(false);
+          return;
+        }
         const existing = categories.find(
-          (c) => c.name.toLowerCase() === categoryName.trim().toLowerCase()
+          (c) => c.name.toLowerCase() === trimmedCat.toLowerCase()
         );
         if (existing) {
-          catId = existing.id;
+          resolvedCatId = existing.id;
         } else {
-          const created = await repo.createCategory(activeContext.business.id, categoryName.trim());
-          catId = created.id;
+          const created = await repo.createCategory(activeContext.business.id, trimmedCat);
+          resolvedCatId = created.id;
         }
       }
-      await repo.createProduct(activeContext.business.id, {
-        categoryId: catId,
-        name: name.trim(),
-        price: priceCentavos,
-      });
-      setAddOpen(false);
-      setName('');
-      setPriceInput('');
-      setCategoryName('');
+
+      if (editingProduct) {
+        await repo.updateProduct(activeContext.business.id, editingProduct.id, {
+          categoryId: resolvedCatId,
+          name: name.trim(),
+          price: priceCentavos,
+          isAvailable,
+        });
+      } else {
+        await repo.createProduct(activeContext.business.id, {
+          categoryId: resolvedCatId,
+          name: name.trim(),
+          price: priceCentavos,
+        });
+      }
+      setModalOpen(false);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -90,15 +141,21 @@ export function ProductsScreen() {
     }
   };
 
-  const handleArchive = async (productId: string) => {
+  const handleArchive = async (product: Product) => {
     if (!activeContext) return;
     try {
-      await repo.archiveProduct(activeContext.business.id, productId);
+      await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
       await load();
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     }
   };
+
+  const categoryNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of categories) m.set(c.id, c.name);
+    return m;
+  }, [categories]);
 
   const currency = activeContext?.business.currency ?? 'PHP';
 
@@ -106,7 +163,7 @@ export function ProductsScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Products</Text>
-        {canManage ? <Button label="+ Add Product" onPress={() => setAddOpen(true)} /> : null}
+        {canManage ? <Button label="+ Add Product" onPress={openCreateModal} /> : null}
       </View>
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
@@ -125,29 +182,43 @@ export function ProductsScreen() {
             <View style={styles.row}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.prodName}>{item.name}</Text>
+                <Text style={styles.prodMeta}>
+                  {item.categoryId ? categoryNameById.get(item.categoryId) ?? 'Category' : 'Uncategorized'}
+                  {!item.isAvailable ? ' · Unavailable' : ''}
+                </Text>
                 <Text style={styles.prodPrice}>{formatCentavos(item.price, currency)}</Text>
               </View>
               {canManage ? (
-                <Button
-                  label="Archive"
-                  variant="secondary"
-                  onPress={() => handleArchive(item.id)}
-                />
+                <View style={styles.btnGroup}>
+                  <Button
+                    label="Edit"
+                    variant="secondary"
+                    onPress={() => openEditModal(item)}
+                  />
+                  <Button
+                    label="Archive"
+                    variant="secondary"
+                    onPress={() => handleArchive(item)}
+                  />
+                </View>
               ) : null}
             </View>
           </Card>
         )}
       />
 
-      <Modal visible={addOpen} animationType="slide" transparent>
+      <Modal visible={modalOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>New Product</Text>
+              <Text style={styles.modalTitle}>
+                {editingProduct ? 'Edit Product' : 'New Product'}
+              </Text>
               {formError ? <Banner message={formError} tone="danger" /> : null}
+
               <TextField
                 label="Product Name"
                 value={name}
@@ -161,20 +232,71 @@ export function ProductsScreen() {
                 placeholder="e.g. 120.00"
                 keyboardType="decimal-pad"
               />
-              <TextField
-                label="Category (optional)"
-                value={categoryName}
-                onChangeText={setCategoryName}
-                placeholder="e.g. Coffee"
-              />
+
+              {/* Category dropdown / selector presented AHEAD of new-category text input */}
+              <Text style={styles.fieldLabel}>Category</Text>
+              <View style={styles.catGrid}>
+                <Pressable
+                  onPress={() => setSelectedCatId(null)}
+                  style={[styles.chip, selectedCatId === null && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, selectedCatId === null && styles.chipTextActive]}>
+                    None
+                  </Text>
+                </Pressable>
+                {categories.map((c) => {
+                  const active = selectedCatId === c.id;
+                  return (
+                    <Pressable
+                      key={c.id}
+                      onPress={() => setSelectedCatId(c.id)}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                        {c.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  onPress={() => setSelectedCatId(NEW_CAT_SENTINEL)}
+                  style={[styles.chip, selectedCatId === NEW_CAT_SENTINEL && styles.chipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      selectedCatId === NEW_CAT_SENTINEL && styles.chipTextActive,
+                    ]}
+                  >
+                    + New Category
+                  </Text>
+                </Pressable>
+              </View>
+
+              {selectedCatId === NEW_CAT_SENTINEL ? (
+                <TextField
+                  label="New Category Name"
+                  value={newCategoryName}
+                  onChangeText={setNewCategoryName}
+                  placeholder="e.g. Coffee"
+                />
+              ) : null}
+
+              {editingProduct ? (
+                <View style={styles.switchRow}>
+                  <Text style={styles.switchLabel}>Available for Sale</Text>
+                  <Switch value={isAvailable} onValueChange={setIsAvailable} />
+                </View>
+              ) : null}
+
               <View style={styles.actions}>
                 <Button
                   label="Cancel"
                   variant="secondary"
-                  onPress={() => setAddOpen(false)}
+                  onPress={() => setModalOpen(false)}
                   style={{ flex: 1 }}
                 />
-                <Button label="Save" onPress={handleCreate} loading={busy} style={{ flex: 1 }} />
+                <Button label="Save" onPress={handleSave} loading={busy} style={{ flex: 1 }} />
               </View>
             </ScrollView>
           </Card>
@@ -194,7 +316,9 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '700', color: theme.colors.primary },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   prodName: { fontSize: 16, fontWeight: '600', color: theme.colors.textPrimary },
+  prodMeta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
   prodPrice: { fontSize: 14, fontWeight: '700', color: theme.colors.accent, marginTop: 4 },
+  btnGroup: { flexDirection: 'row', gap: 8 },
   empty: { textAlign: 'center', color: theme.colors.textSecondary, marginTop: 32 },
   backdrop: {
     flex: 1,
@@ -203,12 +327,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: theme.spacing.lg,
   },
-  modalCard: { width: '100%', maxWidth: 420 },
+  modalCard: { width: '100%', maxWidth: 440, maxHeight: '90%' },
   modalTitle: {
     fontSize: 19,
     fontWeight: '700',
     color: theme.colors.primary,
     marginBottom: theme.spacing.md,
   },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+    marginBottom: theme.spacing.xs,
+  },
+  catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: theme.spacing.md },
+  chip: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  chipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  chipText: { fontSize: 13, fontWeight: '600', color: theme.colors.textPrimary },
+  chipTextActive: { color: theme.colors.textInverse },
+  switchRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: theme.spacing.md,
+  },
+  switchLabel: { fontSize: 15, fontWeight: '600', color: theme.colors.textPrimary },
   actions: { flexDirection: 'row', gap: theme.spacing.md, marginTop: theme.spacing.md },
 });

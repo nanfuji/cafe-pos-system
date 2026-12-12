@@ -183,6 +183,17 @@ export function PosScreen() {
     setCartTick((t) => t + 1);
   }, [cart, activeContext?.business.id, activeBranch?.id]);
 
+  const activeCategories = useMemo(() => {
+    const usedIds = new Set(products.map((p) => p.categoryId).filter(Boolean));
+    return categories.filter((c) => usedIds.has(c.id));
+  }, [categories, products]);
+
+  useEffect(() => {
+    if (selectedCategoryId && !activeCategories.some((c) => c.id === selectedCategoryId)) {
+      setSelectedCategoryId(null);
+    }
+  }, [activeCategories, selectedCategoryId]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -502,7 +513,7 @@ export function PosScreen() {
                 All
               </Text>
             </Pressable>
-            {categories.map((c) => (
+            {activeCategories.map((c) => (
               <Pressable
                 key={c.id}
                 onPress={() => setSelectedCategoryId(c.id)}

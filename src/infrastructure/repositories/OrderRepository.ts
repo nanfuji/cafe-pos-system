@@ -31,9 +31,31 @@ export interface OrderSummary {
   verification: string;
 }
 
+export interface RegisterSummary {
+  totalSales: Centavos;
+  cashSales: Centavos;
+  orderCount: number;
+  pettyCash: Centavos;
+  expectedCashInRegister: Centavos;
+}
+
+export interface FetchOrdersOptions {
+  startIso?: string;
+  endIso?: string;
+  ascending?: boolean;
+  limit?: number;
+}
+
 export interface IOrderRepository {
   createOrder(input: CreateOrderInput): Promise<OrderReceipt>;
-  fetchRecentOrders(branchId: string, limit?: number): Promise<OrderSummary[]>;
+  fetchRecentOrders(branchId: string, options?: FetchOrdersOptions): Promise<OrderSummary[]>;
+  fetchRegisterSummary(
+    branchId: string,
+    startIso: string,
+    endIso: string,
+    shiftDate: string
+  ): Promise<RegisterSummary>;
+  setPettyCash(branchId: string, shiftDate: string, amount: Centavos, note?: string): Promise<void>;
 }
 
 export class SupabaseOrderRepository implements IOrderRepository {
@@ -71,13 +93,18 @@ export class SupabaseOrderRepository implements IOrderRepository {
     };
   }
 
-  async fetchRecentOrders(branchId: string, limit = 30): Promise<OrderSummary[]> {
-    const { data, error } = await this.db
+  async fetchRecentOrders(branchId: string, options: FetchOrdersOptions = {}): Promise<OrderSummary[]> {
+    let query = this.db
       .from('orders')
       .select('id, receipt_no, status, total, created_at, payments ( method, verification )')
-      .eq('branch_id', branchId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
+      .eq('branch_id', branchId);
+
+    if (options.startIso) query = query.gte('created_at', options.startIso);
+    if (options.endIso) query = query.lt('created_at', options.endIso);
+
+    const { data, error } = await query
+      .order('created_at', { ascending: options.ascending ?? false })
+      .limit(options.limit ?? 50);
 
     if (error) throw normalizeError(error);
 
@@ -94,5 +121,43 @@ export class SupabaseOrderRepository implements IOrderRepository {
         verification: firstPay?.verification ?? 'unknown',
       };
     });
+  }
+
+  async fetchRegisterSummary(
+    branchId: string,
+    startIso: string,
+    endIso: string,
+    shiftDate: string
+  ): Promise<RegisterSummary> {
+    const { data, error } = await this.db.rpc('get_register_summary', {
+      p_branch: branchId,
+      p_start: startIso,
+      p_end: endIso,
+      p_shift_date: shiftDate,
+    });
+    if (error) throw normalizeError(error);
+    const row = data as Record<string, unknown>;
+    return {
+      totalSales: Number(row.total_sales ?? 0),
+      cashSales: Number(row.cash_sales ?? 0),
+      orderCount: Number(row.order_count ?? 0),
+      pettyCash: Number(row.petty_cash ?? 0),
+      expectedCashInRegister: Number(row.expected_cash_in_register ?? 0),
+    };
+  }
+
+  async setPettyCash(
+    branchId: string,
+    shiftDate: string,
+    amount: Centavos,
+    note?: string
+  ): Promise<void> {
+    const { error } = await this.db.rpc('set_petty_cash', {
+      p_branch: branchId,
+      p_shift_date: shiftDate,
+      p_amount: amount,
+      p_note: note?.trim() || null,
+    });
+    if (error) throw normalizeError(error);
   }
 }

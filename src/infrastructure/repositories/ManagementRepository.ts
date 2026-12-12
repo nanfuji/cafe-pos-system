@@ -18,6 +18,11 @@ export interface DashboardSummary {
     qty: number;
     revenue: Centavos;
   }>;
+  salesTrend: Array<{
+    day: string;
+    count: number;
+    total: Centavos;
+  }>;
 }
 
 export interface RoleOption {
@@ -51,6 +56,7 @@ export class SupabaseManagementRepository {
     const row = data as Record<string, unknown>;
     const payments = (row.payment_breakdown as Array<Record<string, unknown>>) ?? [];
     const top = (row.top_products as Array<Record<string, unknown>>) ?? [];
+    const trend = (row.sales_trend as Array<Record<string, unknown>>) ?? [];
 
     return {
       totalSales: Number(row.total_sales ?? 0),
@@ -67,6 +73,11 @@ export class SupabaseManagementRepository {
         productName: String(t.product_name),
         qty: Number(t.qty),
         revenue: Number(t.revenue),
+      })),
+      salesTrend: trend.map((d) => ({
+        day: String(d.day),
+        count: Number(d.count),
+        total: Number(d.total),
       })),
     };
   }
