@@ -1,0 +1,112 @@
+import { SupabaseClient } from '@supabase/supabase-js';
+import { normalizeError } from '../../core/errors/AppError';
+
+export type IngredientUnit = 'ml' | 'g' | 'pc' | 'shot';
+
+export interface IngredientStock {
+  id: string;
+  name: string;
+  unit: IngredientUnit;
+  lowStockThreshold: number;
+  quantity: number;
+}
+
+export interface InventoryMovementItem {
+  id: number;
+  ingredientName: string;
+  unit: string;
+  delta: number;
+  reason: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export class SupabaseInventoryRepository {
+  constructor(private readonly db: SupabaseClient) {}
+
+  async fetchIngredientsWithStock(businessId: string, branchId: string): Promise<IngredientStock[]> {
+    const [ingRes, stkRes] = await Promise.all([
+      this.db
+        .from('ingredients')
+        .select('id, name, unit, low_stock_threshold')
+        .eq('business_id', businessId)
+        .is('archived_at', null)
+        .order('name'),
+      this.db
+        .from('stock_levels')
+        .select('ingredient_id, quantity')
+        .eq('branch_id', branchId),
+    ]);
+
+    if (ingRes.error) throw normalizeError(ingRes.error);
+    if (stkRes.error) throw normalizeError(stkRes.error);
+
+    const qtyMap = new Map<string, number>();
+    for (const s of stkRes.data ?? []) {
+      qtyMap.set(String(s.ingredient_id), Number(s.quantity));
+    }
+
+    return (ingRes.data ?? []).map((i) => ({
+      id: String(i.id),
+      name: String(i.name),
+      unit: i.unit as IngredientUnit,
+      lowStockThreshold: Number(i.low_stock_threshold),
+      quantity: qtyMap.get(String(i.id)) ?? 0,
+    }));
+  }
+
+  async createIngredient(
+    businessId: string,
+    input: { name: string; unit: IngredientUnit; lowStockThreshold: number }
+  ): Promise<void> {
+    const { error } = await this.db.from('ingredients').insert({
+      business_id: businessId,
+      name: input.name.trim(),
+      unit: input.unit,
+      low_stock_threshold: input.lowStockThreshold,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async adjustStock(input: {
+    branchId: string;
+    ingredientId: string;
+    delta: number;
+    reason: 'restock' | 'waste' | 'adjustment';
+    note?: string;
+  }): Promise<number> {
+    const { data, error } = await this.db.rpc('adjust_stock', {
+      p_branch: input.branchId,
+      p_ingredient: input.ingredientId,
+      p_delta: input.delta,
+      p_reason: input.reason,
+      p_note: input.note?.trim() || null,
+    });
+    if (error) throw normalizeError(error);
+    return Number(data);
+  }
+
+  async fetchMovements(branchId: string, limit = 30): Promise<InventoryMovementItem[]> {
+    const { data, error } = await this.db
+      .from('inventory_movements')
+      .select('id, delta, reason, note, created_at, ingredients!inner(name, unit)')
+      .eq('branch_id', branchId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) throw normalizeError(error);
+
+    return (data ?? []).map((m) => {
+      const ing = m.ingredients as unknown as { name: string; unit: string };
+      return {
+        id: Number(m.id),
+        ingredientName: ing.name,
+        unit: ing.unit,
+        delta: Number(m.delta),
+        reason: String(m.reason),
+        note: (m.note as string | null) ?? null,
+        createdAt: String(m.created_at),
+      };
+    });
+  }
+}

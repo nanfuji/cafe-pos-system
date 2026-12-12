@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native';
 import { Banner, Button, Card, Screen } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { formatCentavos } from '../../domain/services/CartService';
+import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import { OrderSummary, SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
 export function OrdersScreen() {
-  const { activeContext, activeBranch } = useAuth();
-  const repo = useMemo(() => new SupabaseOrderRepository(getSupabaseClient()), []);
+  const { activeContext, activeBranch, hasPermission } = useAuth();
+  const db = useMemo(() => getSupabaseClient(), []);
+  const repo = useMemo(() => new SupabaseOrderRepository(db), [db]);
+  const mgmtRepo = useMemo(() => new SupabaseManagementRepository(db), [db]);
+  const canManageOrders = hasPermission('orders.manage');
 
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,6 +41,28 @@ export function OrdersScreen() {
   useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
+
+  const confirmRefund = (order: OrderSummary) => {
+    Alert.alert(
+      `Refund Receipt #${order.receiptNo}?`,
+      'This will mark the order refunded and restore recipe ingredients to branch stock.',
+      [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Refund',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Manager refund');
+              await loadOrders();
+            } catch (e) {
+              setErrorMsg(normalizeError(e).userMessage);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const currency = activeContext?.business.currency ?? 'PHP';
 
@@ -71,6 +97,11 @@ export function OrdersScreen() {
               </Text>
               <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
             </View>
+            {canManageOrders && item.status === 'completed' ? (
+              <View style={{ marginTop: theme.spacing.sm, alignItems: 'flex-end' }}>
+                <Button label="Refund Order" variant="secondary" onPress={() => confirmRefund(item)} />
+              </View>
+            ) : null}
           </Card>
         )}
       />

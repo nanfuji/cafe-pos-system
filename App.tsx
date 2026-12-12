@@ -7,6 +7,8 @@ import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from './src/modules/authentication/AuthContext';
 import { BusinessSetupScreen } from './src/screens/auth/BusinessSetupScreen';
 import { LoginScreen } from './src/screens/auth/LoginScreen';
+import { DashboardScreen } from './src/screens/dashboard/DashboardScreen';
+import { InventoryScreen } from './src/screens/inventory/InventoryScreen';
 import { OrdersScreen } from './src/screens/orders/OrdersScreen';
 import { PosScreen } from './src/screens/pos/PosScreen';
 import { ProductsScreen } from './src/screens/products/ProductsScreen';
@@ -48,6 +50,12 @@ function RootNavigator() {
     >
       <Tab.Screen name="POS" component={PosScreen} />
       <Tab.Screen name="Orders" component={OrdersScreen} />
+      {hasPermission('reports.view') ? (
+        <Tab.Screen name="Dashboard" component={DashboardScreen} />
+      ) : null}
+      {hasPermission('inventory.manage') ? (
+        <Tab.Screen name="Inventory" component={InventoryScreen} />
+      ) : null}
       {hasPermission('products.manage') ? (
         <Tab.Screen name="Products" component={ProductsScreen} />
       ) : null}

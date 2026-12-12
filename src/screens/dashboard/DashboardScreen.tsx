@@ -1,0 +1,192 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Banner, Card, Screen } from '../../components/ui';
+import { normalizeError } from '../../core/errors/AppError';
+import { formatCentavos } from '../../domain/services/CartService';
+import {
+  DashboardSummary,
+  SupabaseManagementRepository,
+} from '../../infrastructure/repositories/ManagementRepository';
+import { getSupabaseClient } from '../../infrastructure/supabase/client';
+import { useAuth } from '../../modules/authentication/AuthContext';
+import { theme } from '../../theme/tokens';
+
+type RangeKey = 'today' | '7d' | '30d';
+
+function getDateWindow(range: RangeKey): { startIso: string; endIso: string } {
+  const now = new Date();
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (range === '7d') start.setDate(start.getDate() - 6);
+  if (range === '30d') start.setDate(start.getDate() - 29);
+  const end = new Date(now.getTime() + 60_000);
+  return { startIso: start.toISOString(), endIso: end.toISOString() };
+}
+
+export function DashboardScreen() {
+  const { activeContext, activeBranch } = useAuth();
+  const repo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
+
+  const [range, setRange] = useState<RangeKey>('today');
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!activeBranch) {
+      setSummary(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const { startIso, endIso } = getDateWindow(range);
+      const data = await repo.fetchDashboardSummary(activeBranch.id, startIso, endIso);
+      setSummary(data);
+    } catch (e) {
+      setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeBranch, range, repo]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const currency = activeContext?.business.currency ?? 'PHP';
+
+  return (
+    <Screen>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+      >
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.title}>Dashboard</Text>
+            <Text style={styles.sub}>{activeBranch?.name ?? 'No branch'}</Text>
+          </View>
+        </View>
+
+        <View style={styles.chips}>
+          {(
+            [
+              ['today', 'Today'],
+              ['7d', 'Last 7 Days'],
+              ['30d', 'Last 30 Days'],
+            ] as const
+          ).map(([k, label]) => (
+            <Pressable
+              key={k}
+              onPress={() => setRange(k)}
+              style={[styles.chip, range === k && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, range === k && styles.chipTextActive]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+
+        {summary ? (
+          <>
+            <View style={styles.kpiGrid}>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Net Sales</Text>
+                <Text style={styles.kpiVal}>{formatCentavos(summary.totalSales, currency)}</Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Orders</Text>
+                <Text style={styles.kpiVal}>{summary.orderCount}</Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Avg. Ticket</Text>
+                <Text style={styles.kpiVal}>{formatCentavos(summary.avgOrderValue, currency)}</Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Low Stock Alerts</Text>
+                <Text
+                  style={[
+                    styles.kpiVal,
+                    summary.lowStockCount > 0 && { color: theme.colors.danger },
+                  ]}
+                >
+                  {summary.lowStockCount}
+                </Text>
+              </Card>
+            </View>
+
+            <Card>
+              <Text style={styles.cardTitle}>Payment Breakdown</Text>
+              {summary.paymentBreakdown.length === 0 ? (
+                <Text style={styles.empty}>No completed payments in this period.</Text>
+              ) : (
+                summary.paymentBreakdown.map((p, idx) => (
+                  <View key={`${p.method}-${p.verification}-${idx}`} style={styles.row}>
+                    <Text style={styles.rowLabel}>
+                      {p.method.toUpperCase()}
+                      {p.verification === 'manual' ? ' (Manual)' : ''} · {p.count}x
+                    </Text>
+                    <Text style={styles.rowVal}>{formatCentavos(p.total, currency)}</Text>
+                  </View>
+                ))
+              )}
+            </Card>
+
+            <Card>
+              <Text style={styles.cardTitle}>Top Products</Text>
+              {summary.topProducts.length === 0 ? (
+                <Text style={styles.empty}>No product sales in this period.</Text>
+              ) : (
+                summary.topProducts.map((t, idx) => (
+                  <View key={`${t.productName}-${idx}`} style={styles.row}>
+                    <Text style={styles.rowLabel}>
+                      {t.productName} ({t.qty} sold)
+                    </Text>
+                    <Text style={styles.rowVal}>{formatCentavos(t.revenue, currency)}</Text>
+                  </View>
+                ))
+              )}
+            </Card>
+          </>
+        ) : null}
+      </ScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: theme.spacing.lg, gap: theme.spacing.md },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  title: { fontSize: 22, fontWeight: '700', color: theme.colors.primary },
+  sub: { fontSize: 13, color: theme.colors.textSecondary },
+  chips: { flexDirection: 'row', gap: 8 },
+  chip: {
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: theme.radii.pill,
+    backgroundColor: theme.colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  chipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  chipText: { fontSize: 13, fontWeight: '600', color: theme.colors.textPrimary },
+  chipTextActive: { color: theme.colors.textInverse },
+  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.md },
+  kpiCard: { width: '47%', flexGrow: 1 },
+  kpiLabel: { fontSize: 12, color: theme.colors.textSecondary, fontWeight: '600' },
+  kpiVal: { fontSize: 19, fontWeight: '700', color: theme.colors.primary, marginTop: 4 },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: theme.colors.primary, marginBottom: 8 },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  rowLabel: { fontSize: 14, color: theme.colors.textPrimary },
+  rowVal: { fontSize: 14, fontWeight: '600', color: theme.colors.accent },
+  empty: { fontSize: 13, color: theme.colors.textSecondary },
+});
