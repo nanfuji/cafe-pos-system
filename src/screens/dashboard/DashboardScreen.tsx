@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Banner, Card, Screen } from '../../components/ui';
+import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { formatCentavos } from '../../domain/services/CartService';
 import {
@@ -11,10 +11,38 @@ import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type RangeKey = 'today' | '7d' | '30d';
+type RangeKey = 'today' | '7d' | '30d' | 'custom';
 
-function getDateWindow(range: RangeKey): { startIso: string; endIso: string } {
+function parseYmd(raw: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
+    return null;
+  }
+  return d;
+}
+
+function getTodayYmd(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+}
+
+function getDateWindow(
+  range: RangeKey,
+  customFrom: string,
+  customTo: string
+): { startIso: string; endIso: string } | null {
   const now = new Date();
+  if (range === 'custom') {
+    const start = parseYmd(customFrom);
+    if (!start) return null;
+    const endBase = customTo.trim() ? parseYmd(customTo) : start;
+    if (!endBase || endBase < start) return null;
+    const end = new Date(endBase);
+    end.setDate(end.getDate() + 1);
+    return { startIso: start.toISOString(), endIso: end.toISOString() };
+  }
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   if (range === '7d') start.setDate(start.getDate() - 6);
@@ -28,6 +56,8 @@ export function DashboardScreen() {
   const repo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
 
   const [range, setRange] = useState<RangeKey>('7d');
+  const [customFrom, setCustomFrom] = useState(getTodayYmd);
+  const [customTo, setCustomTo] = useState(getTodayYmd);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -38,18 +68,23 @@ export function DashboardScreen() {
       setLoading(false);
       return;
     }
+    const win = getDateWindow(range, customFrom, customTo);
+    if (!win) {
+      setErrorMsg('Enter valid dates as YYYY-MM-DD (To must be on or after From).');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     try {
-      const { startIso, endIso } = getDateWindow(range);
-      const data = await repo.fetchDashboardSummary(activeBranch.id, startIso, endIso);
+      const data = await repo.fetchDashboardSummary(activeBranch.id, win.startIso, win.endIso);
       setSummary(data);
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
       setLoading(false);
     }
-  }, [activeBranch, range, repo]);
+  }, [activeBranch, range, customFrom, customTo, repo]);
 
   useEffect(() => {
     void load();
@@ -80,14 +115,16 @@ export function DashboardScreen() {
             <Text style={styles.title}>Dashboard</Text>
             <Text style={styles.sub}>{activeBranch?.name ?? 'No branch'}</Text>
           </View>
+          <Button label="Refresh" variant="secondary" onPress={load} />
         </View>
 
-        <View style={styles.chips}>
+        <View style={[styles.chips, { flexWrap: 'wrap' }]}>
           {(
             [
               ['today', 'Today'],
               ['7d', 'Last 7 Days'],
               ['30d', 'Last 30 Days'],
+              ['custom', 'Custom Date'],
             ] as const
           ).map(([k, label]) => (
             <Pressable
@@ -99,6 +136,30 @@ export function DashboardScreen() {
             </Pressable>
           ))}
         </View>
+
+        {range === 'custom' ? (
+          <Card>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <TextField
+                  label="From (YYYY-MM-DD)"
+                  value={customFrom}
+                  onChangeText={setCustomFrom}
+                  placeholder="2026-12-13"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <TextField
+                  label="To (optional)"
+                  value={customTo}
+                  onChangeText={setCustomTo}
+                  placeholder="2026-12-13"
+                />
+              </View>
+            </View>
+            <Button label="Apply Date Filter" onPress={load} />
+          </Card>
+        ) : null}
 
         {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
 

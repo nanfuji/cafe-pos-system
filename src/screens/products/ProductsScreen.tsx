@@ -39,6 +39,8 @@ export function ProductsScreen() {
   const [priceInput, setPriceInput] = useState('');
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [hasHotIced, setHasHotIced] = useState(false);
+  const [addons, setAddons] = useState<Array<{ name: string; priceInput: string }>>([]);
   const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -68,6 +70,8 @@ export function ProductsScreen() {
     setPriceInput('');
     setSelectedCatId(categories[0]?.id ?? null);
     setNewCategoryName('');
+    setHasHotIced(false);
+    setAddons([]);
     setIsAvailable(true);
     setFormError(null);
     setModalOpen(true);
@@ -79,6 +83,15 @@ export function ProductsScreen() {
     setPriceInput((product.price / 100).toFixed(2));
     setSelectedCatId(product.categoryId);
     setNewCategoryName('');
+    const servingGrp = product.optionGroups.find((g) => g.name === 'Serving');
+    const addonGrp = product.optionGroups.find((g) => g.name === 'Add-ons');
+    setHasHotIced(Boolean(servingGrp));
+    setAddons(
+      (addonGrp?.choices ?? []).map((c) => ({
+        name: c.name,
+        priceInput: (c.priceDelta / 100).toFixed(2),
+      }))
+    );
     setIsAvailable(product.isAvailable);
     setFormError(null);
     setModalOpen(true);
@@ -118,20 +131,31 @@ export function ProductsScreen() {
         }
       }
 
-      if (editingProduct) {
-        await repo.updateProduct(activeContext.business.id, editingProduct.id, {
-          categoryId: resolvedCatId,
-          name: name.trim(),
-          price: priceCentavos,
-          isAvailable,
-        });
-      } else {
-        await repo.createProduct(activeContext.business.id, {
-          categoryId: resolvedCatId,
-          name: name.trim(),
-          price: priceCentavos,
-        });
+      const parsedAddons: Array<{ name: string; priceDelta: number }> = [];
+      for (const a of addons) {
+        if (!a.name.trim()) {
+          setFormError('Every extra/add-on needs a name.');
+          setBusy(false);
+          return;
+        }
+        const delta = parsePesoToCentavos(a.priceInput || '0');
+        if (delta === null) {
+          setFormError(`Invalid price for extra "${a.name}".`);
+          setBusy(false);
+          return;
+        }
+        parsedAddons.push({ name: a.name.trim(), priceDelta: delta });
       }
+
+      await repo.saveProductWithOptions(activeContext.business.id, {
+        productId: editingProduct?.id,
+        categoryId: resolvedCatId,
+        name: name.trim(),
+        price: priceCentavos,
+        isAvailable,
+        hasHotIced,
+        addons: parsedAddons,
+      });
       setModalOpen(false);
       await load();
     } catch (e) {
@@ -163,7 +187,10 @@ export function ProductsScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Products</Text>
-        {canManage ? <Button label="+ Add Product" onPress={openCreateModal} /> : null}
+        <View style={styles.btnGroup}>
+          <Button label="Refresh" variant="secondary" onPress={load} />
+          {canManage ? <Button label="+ Add Product" onPress={openCreateModal} /> : null}
+        </View>
       </View>
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
@@ -281,6 +308,56 @@ export function ProductsScreen() {
                   placeholder="e.g. Coffee"
                 />
               ) : null}
+
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Hot / Iced Sub-Category</Text>
+                <Switch value={hasHotIced} onValueChange={setHasHotIced} />
+              </View>
+
+              <View style={styles.switchRow}>
+                <Text style={styles.fieldLabel}>Extras / Add-ons (optional)</Text>
+                <Pressable
+                  onPress={() => setAddons((prev) => [...prev, { name: '', priceInput: '0.00' }])}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accent }}>
+                    + Add Extra
+                  </Text>
+                </Pressable>
+              </View>
+              {addons.map((a, idx) => (
+                <View key={idx} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
+                  <View style={{ flex: 2 }}>
+                    <TextField
+                      label="Extra Name"
+                      value={a.name}
+                      onChangeText={(txt) =>
+                        setAddons((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, name: txt } : row))
+                        )
+                      }
+                      placeholder="e.g. Sub Oat Milk"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <TextField
+                      label={`+${currency}`}
+                      value={a.priceInput}
+                      onChangeText={(txt) =>
+                        setAddons((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, priceInput: txt } : row))
+                        )
+                      }
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                  <Button
+                    label="×"
+                    variant="secondary"
+                    onPress={() => setAddons((prev) => prev.filter((_, i) => i !== idx))}
+                    style={{ marginBottom: theme.spacing.md }}
+                  />
+                </View>
+              ))}
 
               {editingProduct ? (
                 <View style={styles.switchRow}>

@@ -21,11 +21,20 @@ export interface UpdateProductInput {
   isAvailable: boolean;
 }
 
+export interface SaveProductWithOptionsInput {
+  productId?: string;
+  categoryId: string | null;
+  name: string;
+  price: Centavos;
+  isAvailable: boolean;
+  hasHotIced: boolean;
+  addons: Array<{ name: string; priceDelta: Centavos }>;
+}
+
 export interface ICatalogRepository {
   fetchCatalog(businessId: string): Promise<CatalogSnapshot>;
   createCategory(businessId: string, name: string, sortOrder?: number): Promise<Category>;
-  createProduct(businessId: string, input: CreateProductInput): Promise<void>;
-  updateProduct(businessId: string, productId: string, input: UpdateProductInput): Promise<void>;
+  saveProductWithOptions(businessId: string, input: SaveProductWithOptionsInput): Promise<string>;
   archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void>;
 }
 
@@ -129,28 +138,19 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
     return { id: String(data.id), name: String(data.name), sortOrder: Number(data.sort_order) };
   }
 
-  async createProduct(businessId: string, input: CreateProductInput): Promise<void> {
-    const { error } = await this.db.from('products').insert({
-      business_id: businessId,
-      category_id: input.categoryId,
-      name: input.name.trim(),
-      price: input.price,
+  async saveProductWithOptions(businessId: string, input: SaveProductWithOptionsInput): Promise<string> {
+    const { data, error } = await this.db.rpc('save_product_with_options', {
+      p_business: businessId,
+      p_product_id: input.productId ?? null,
+      p_category_id: input.categoryId,
+      p_name: input.name.trim(),
+      p_price: input.price,
+      p_is_available: input.isAvailable,
+      p_has_hot_iced: input.hasHotIced,
+      p_addons: input.addons.map((a) => ({ name: a.name.trim(), price_delta: a.priceDelta })),
     });
     if (error) throw normalizeError(error);
-  }
-
-  async updateProduct(businessId: string, productId: string, input: UpdateProductInput): Promise<void> {
-    const { error } = await this.db
-      .from('products')
-      .update({
-        category_id: input.categoryId,
-        name: input.name.trim(),
-        price: input.price,
-        is_available: input.isAvailable,
-      })
-      .eq('id', productId)
-      .eq('business_id', businessId);
-    if (error) throw normalizeError(error);
+    return String(data);
   }
 
   async archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void> {

@@ -29,6 +29,7 @@ export interface OrderSummary {
   createdAt: string;
   paymentMethod: string;
   verification: string;
+  paymentReference: string | null;
 }
 
 export interface RegisterSummary {
@@ -96,7 +97,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
   async fetchRecentOrders(branchId: string, options: FetchOrdersOptions = {}): Promise<OrderSummary[]> {
     let query = this.db
       .from('orders')
-      .select('id, receipt_no, status, total, created_at, payments ( method, verification )')
+      .select('id, receipt_no, status, total, created_at, payments ( method, verification, reference )')
       .eq('branch_id', branchId);
 
     if (options.startIso) query = query.gte('created_at', options.startIso);
@@ -109,7 +110,9 @@ export class SupabaseOrderRepository implements IOrderRepository {
     if (error) throw normalizeError(error);
 
     return (data ?? []).map((o) => {
-      const payments = (o.payments as Array<{ method: string; verification: string }>) ?? [];
+      const payments =
+        (o.payments as Array<{ method: string; verification: string; reference: string | null }>) ??
+        [];
       const firstPay = payments[0];
       return {
         id: String(o.id),
@@ -119,6 +122,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         createdAt: String(o.created_at),
         paymentMethod: firstPay?.method ?? 'unknown',
         verification: firstPay?.verification ?? 'unknown',
+        paymentReference: firstPay?.reference ?? null,
       };
     });
   }

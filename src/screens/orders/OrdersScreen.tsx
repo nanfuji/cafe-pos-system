@@ -313,6 +313,11 @@ export function OrdersScreen() {
               </Text>
               <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
             </View>
+            {item.paymentReference ? (
+              <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
+                Ref: {item.paymentReference}
+              </Text>
+            ) : null}
             {canManageOrders && item.status === 'completed' ? (
               <View style={{ marginTop: theme.spacing.sm, alignItems: 'flex-end' }}>
                 <Button label="Refund Order" variant="secondary" onPress={() => confirmRefund(item)} />

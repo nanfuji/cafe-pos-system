@@ -144,7 +144,10 @@ export function InventoryScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Inventory</Text>
-        <Button label="+ Ingredient" onPress={() => { setFormError(null); setAddOpen(true); }} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button label="Refresh" variant="secondary" onPress={load} />
+          <Button label="+ Ingredient" onPress={() => { setFormError(null); setAddOpen(true); }} />
+        </View>
       </View>
 
       <View style={styles.chips}>

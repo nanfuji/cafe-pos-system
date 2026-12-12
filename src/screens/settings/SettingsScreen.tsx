@@ -185,7 +185,17 @@ export function SettingsScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>Settings</Text>
+        <View style={styles.rowBetween}>
+          <Text style={styles.title}>Settings</Text>
+          <Button
+            label="Refresh"
+            variant="secondary"
+            onPress={() => {
+              void refreshContexts();
+              void loadTeam();
+            }}
+          />
+        </View>
 
         {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
         {infoMsg ? <Banner message={infoMsg} tone="success" /> : null}

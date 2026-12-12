@@ -74,6 +74,7 @@ export function PosScreen() {
   );
   const [cartTick, setCartTick] = useState(0);
   const [discountBps, setDiscountBps] = useState(0);
+  const [orderNotes, setOrderNotes] = useState('');
 
   // Modals
   const [customizing, setCustomizing] = useState<Product | null>(null);
@@ -175,6 +176,7 @@ export function PosScreen() {
   useEffect(() => {
     cart.clear();
     setDiscountBps(0);
+    setOrderNotes('');
     setIdempotencyKey(null);
     setCustomizing(null);
     setCartOpen(false);
@@ -215,13 +217,7 @@ export function PosScreen() {
     setIdempotencyKey(null);
   };
 
-  const handleProductPress = (product: Product) => {
-    if (!product.isAvailable) return;
-    if (product.optionGroups.length === 0) {
-      cart.addItem(product, [], 1);
-      bumpCart();
-      return;
-    }
+  const openCustomizeModal = (product: Product) => {
     const defaults = new Set<string>();
     for (const grp of product.optionGroups) {
       if (grp.isRequired && grp.choices[0]) {
@@ -233,6 +229,16 @@ export function PosScreen() {
     setItemNote('');
     setCustomError(null);
     setCustomizing(product);
+  };
+
+  const handleProductPress = (product: Product) => {
+    if (!product.isAvailable) return;
+    if (product.optionGroups.length === 0) {
+      cart.addItem(product, [], 1);
+      bumpCart();
+      return;
+    }
+    openCustomizeModal(product);
   };
 
   const toggleChoice = (groupId: string, choiceId: string, isMulti: boolean) => {
@@ -325,6 +331,7 @@ export function PosScreen() {
           ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
           : { method: payMethod, reference: refInput.trim() },
       discountBasisPoints: discountBps,
+      notes: orderNotes.trim() || undefined,
     };
 
     try {
@@ -332,6 +339,7 @@ export function PosScreen() {
 
       cart.clear();
       setDiscountBps(0);
+      setOrderNotes('');
       setIdempotencyKey(null);
       setCartTick((t) => t + 1);
       setCheckoutOpen(false);
@@ -344,6 +352,7 @@ export function PosScreen() {
           const changeDue = computedChange ?? 0;
           cart.clear();
           setDiscountBps(0);
+          setOrderNotes('');
           setIdempotencyKey(null);
           setCartTick((t) => t + 1);
           setCheckoutOpen(false);
@@ -371,6 +380,7 @@ export function PosScreen() {
             onPress={() => {
               cart.clear();
               setDiscountBps(0);
+              setOrderNotes('');
               bumpCart();
             }}
           >
@@ -434,6 +444,17 @@ export function PosScreen() {
             </Pressable>
           ))}
         </View>
+      ) : null}
+
+      {cart.itemCount() > 0 ? (
+        <TextInput
+          value={orderNotes}
+          onChangeText={setOrderNotes}
+          maxLength={500}
+          placeholder="Order note (e.g. Less ice, dine-in)..."
+          placeholderTextColor={theme.colors.textSecondary}
+          style={[styles.searchInput, { marginTop: theme.spacing.sm, marginBottom: 0 }]}
+        />
       ) : null}
 
       <View style={styles.totalsBox}>
@@ -543,6 +564,7 @@ export function PosScreen() {
             renderItem={({ item }) => (
               <Pressable
                 onPress={() => handleProductPress(item)}
+                onLongPress={() => item.isAvailable && openCustomizeModal(item)}
                 disabled={!item.isAvailable}
                 style={({ pressed }) => [
                   styles.productCard,
