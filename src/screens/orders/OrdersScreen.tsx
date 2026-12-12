@@ -5,6 +5,7 @@ import { normalizeError } from '../../core/errors/AppError';
 import { formatCentavos } from '../../domain/services/CartService';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import { OrderSummary, SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
+import { offlineStore, OutboxOrder } from '../../infrastructure/storage/OfflineStore';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -17,26 +18,66 @@ export function OrdersScreen() {
   const canManageOrders = hasPermission('orders.manage');
 
   const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [pendingOrders, setPendingOrders] = useState<OutboxOrder[]>([]);
+  const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
-    if (!activeBranch) {
+    if (!activeBranch || !activeContext) {
       setOrders([]);
+      setPendingOrders([]);
       setLoading(false);
       return;
     }
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await repo.fetchRecentOrders(activeBranch.id);
+      const [list, pending] = await Promise.all([
+        repo.fetchRecentOrders(activeBranch.id),
+        offlineStore.listPendingOrders(activeContext.business.id),
+      ]);
       setOrders(list);
+      setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
       setLoading(false);
     }
-  }, [activeBranch, repo]);
+  }, [activeBranch, activeContext, repo]);
+
+  const syncPending = async () => {
+    if (!activeContext || !activeBranch || syncing) return;
+    setSyncing(true);
+    setErrorMsg(null);
+    let failedCount = 0;
+    try {
+      const latest = (await offlineStore.listPendingOrders(activeContext.business.id)).filter(
+        (p) => p.branchId === activeBranch.id
+      );
+      for (const item of latest) {
+        await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
+        try {
+          await repo.createOrder(item.payload);
+          await offlineStore.removeConfirmed(item.idempotencyKey);
+        } catch (err) {
+          const norm = normalizeError(err);
+          await offlineStore.setStatus(item.idempotencyKey, 'failed', norm.userMessage);
+          failedCount += 1;
+          if (norm.retryable) {
+            setErrorMsg(`Sync paused: ${norm.userMessage}`);
+            break;
+          }
+        }
+      }
+      if (failedCount > 0) {
+        setErrorMsg(`${failedCount} offline order(s) failed to sync.`);
+      }
+      await loadOrders();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   useEffect(() => {
     void loadOrders();
@@ -74,6 +115,18 @@ export function OrdersScreen() {
       </View>
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+
+      {pendingOrders.length > 0 ? (
+        <Card style={{ marginBottom: theme.spacing.md, backgroundColor: theme.colors.warningSoft }}>
+          <View style={styles.row}>
+            <Text style={styles.receipt}>Pending Sync ({pendingOrders.length})</Text>
+            <Button label="Sync Now" onPress={syncPending} loading={syncing} />
+          </View>
+          <Text style={[styles.meta, { marginTop: 4 }]}>
+            Saved locally while offline. Not yet confirmed on server.
+          </Text>
+        </Card>
+      ) : null}
 
       <FlatList
         data={orders}

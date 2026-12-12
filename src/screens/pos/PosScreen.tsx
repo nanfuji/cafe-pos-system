@@ -25,8 +25,10 @@ import {
 } from '../../domain/entities/types';
 import { CashPayment } from '../../domain/pricing';
 import { CartService, formatCentavos } from '../../domain/services/CartService';
+import { canQueueOffline } from '../../domain/services/OutboxPolicy';
 import { SupabaseCatalogRepository } from '../../infrastructure/repositories/CatalogRepository';
-import { SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
+import { CreateOrderInput, SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -53,6 +55,9 @@ export function PosScreen() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
 
   const cart = useMemo(
     () =>
@@ -87,16 +92,75 @@ export function PosScreen() {
   const [payError, setPayError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
 
+  const refreshPending = useCallback(async () => {
+    if (!activeContext) return;
+    try {
+      const list = await offlineStore.listPendingOrders(activeContext.business.id);
+      setPendingCount(list.length);
+    } catch {
+      // Ignore SQLite read error in non-native test environments
+    }
+  }, [activeContext]);
+
+  const syncOutbox = useCallback(async () => {
+    if (!activeContext || syncing) return;
+    setSyncing(true);
+    setErrorMsg(null);
+    let failedCount = 0;
+    try {
+      const list = await offlineStore.listPendingOrders(activeContext.business.id);
+      for (const item of list) {
+        await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
+        try {
+          await orderRepo.createOrder(item.payload);
+          await offlineStore.removeConfirmed(item.idempotencyKey);
+        } catch (err) {
+          const norm = normalizeError(err);
+          await offlineStore.setStatus(item.idempotencyKey, 'failed', norm.userMessage);
+          failedCount += 1;
+          if (norm.retryable) {
+            setErrorMsg(`Sync paused: ${norm.userMessage}`);
+            break;
+          }
+        }
+      }
+      if (failedCount > 0) {
+        setErrorMsg(`${failedCount} offline order(s) failed to sync. Check Orders tab.`);
+      } else {
+        setOfflineBanner(null);
+      }
+      await refreshPending();
+    } finally {
+      setSyncing(false);
+    }
+  }, [activeContext, orderRepo, refreshPending, syncing]);
+
   const loadCatalog = useCallback(async () => {
     if (!activeContext) return;
     setLoading(true);
     setErrorMsg(null);
+    setOfflineBanner(null);
     try {
       const snap = await catalogRepo.fetchCatalog(activeContext.business.id);
       setCategories(snap.categories);
       setProducts(snap.products);
+      await offlineStore.saveCatalog(activeContext.business.id, snap);
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        try {
+          const cached = await offlineStore.loadCatalog(activeContext.business.id);
+          if (cached) {
+            setCategories(cached.snapshot.categories);
+            setProducts(cached.snapshot.products);
+            setOfflineBanner('Offline mode — showing cached menu. Cash orders will queue locally.');
+            return;
+          }
+        } catch {
+          // Fall through to network error message if cache read fails
+        }
+      }
+      setErrorMsg(norm.userMessage);
     } finally {
       setLoading(false);
     }
@@ -104,7 +168,8 @@ export function PosScreen() {
 
   useEffect(() => {
     void loadCatalog();
-  }, [loadCatalog]);
+    void refreshPending();
+  }, [loadCatalog, refreshPending]);
 
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {
@@ -235,22 +300,24 @@ export function PosScreen() {
     }
 
     setSubmitting(true);
+    const orderInput: CreateOrderInput = {
+      branchId: activeBranch.id,
+      idempotencyKey,
+      items: cart.getItems().map((i) => ({
+        productId: i.product.id,
+        choiceIds: i.choices.map((c) => c.id),
+        quantity: i.quantity,
+        note: i.note,
+      })),
+      payment:
+        payMethod === 'cash'
+          ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
+          : { method: payMethod, reference: refInput.trim() },
+      discountBasisPoints: discountBps,
+    };
+
     try {
-      const res = await orderRepo.createOrder({
-        branchId: activeBranch.id,
-        idempotencyKey,
-        items: cart.getItems().map((i) => ({
-          productId: i.product.id,
-          choiceIds: i.choices.map((c) => c.id),
-          quantity: i.quantity,
-          note: i.note,
-        })),
-        payment:
-          payMethod === 'cash'
-            ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
-            : { method: payMethod, reference: refInput.trim() },
-        discountBasisPoints: discountBps,
-      });
+      const res = await orderRepo.createOrder(orderInput);
 
       cart.clear();
       setDiscountBps(0);
@@ -259,7 +326,26 @@ export function PosScreen() {
       setCheckoutOpen(false);
       setReceipt(res);
     } catch (e) {
-      setPayError(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR' && canQueueOffline(payMethod) && activeContext) {
+        try {
+          await offlineStore.enqueueCashOrder(activeContext.business.id, orderInput, totals.total);
+          const changeDue = computedChange ?? 0;
+          cart.clear();
+          setDiscountBps(0);
+          setIdempotencyKey(null);
+          setCartTick((t) => t + 1);
+          setCheckoutOpen(false);
+          await refreshPending();
+          setOfflineBanner(
+            `Saved locally (pending sync). Change due: ${formatCentavos(changeDue, currency)}`
+          );
+        } catch {
+          setPayError('Offline and unable to save locally. Please try again.');
+        }
+      } else {
+        setPayError(norm.userMessage);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -373,6 +459,23 @@ export function PosScreen() {
         </View>
         <Button label="Refresh" variant="secondary" onPress={loadCatalog} />
       </View>
+
+      {offlineBanner ? (
+        <View style={{ paddingHorizontal: theme.spacing.lg }}>
+          <Banner message={offlineBanner} tone="warning" />
+        </View>
+      ) : null}
+
+      {pendingCount > 0 ? (
+        <View style={{ paddingHorizontal: theme.spacing.lg, marginBottom: theme.spacing.sm }}>
+          <Button
+            label={syncing ? 'Syncing...' : `Sync ${pendingCount} Offline Cash Order(s)`}
+            variant="secondary"
+            onPress={syncOutbox}
+            loading={syncing}
+          />
+        </View>
+      ) : null}
 
       {errorMsg ? (
         <View style={{ paddingHorizontal: theme.spacing.lg }}>

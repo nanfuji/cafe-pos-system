@@ -1,0 +1,137 @@
+import * as SQLite from 'expo-sqlite';
+import { Centavos } from '../../domain/money';
+import { canQueueOffline, OutboxStatus } from '../../domain/services/OutboxPolicy';
+import { CatalogSnapshot } from '../repositories/CatalogRepository';
+import { CreateOrderInput } from '../repositories/OrderRepository';
+
+export interface OutboxOrder {
+  idempotencyKey: string;
+  businessId: string;
+  branchId: string;
+  payload: CreateOrderInput;
+  totalCentavos: Centavos;
+  status: OutboxStatus;
+  lastError: string | null;
+  createdAt: string;
+}
+
+class OfflineStore {
+  private dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+  private async getDb(): Promise<SQLite.SQLiteDatabase> {
+    if (!this.dbPromise) {
+      this.dbPromise = (async () => {
+        const db = await SQLite.openDatabaseAsync('cafe_pos_offline.db');
+        await db.execAsync(`
+          CREATE TABLE IF NOT EXISTS catalog_cache (
+            business_id TEXT PRIMARY KEY NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS order_outbox (
+            idempotency_key TEXT PRIMARY KEY NOT NULL,
+            business_id TEXT NOT NULL,
+            branch_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            total_centavos INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            last_error TEXT,
+            created_at TEXT NOT NULL
+          );
+        `);
+        return db;
+      })();
+    }
+    return this.dbPromise;
+  }
+
+  async saveCatalog(businessId: string, snapshot: CatalogSnapshot): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT INTO catalog_cache (business_id, payload, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(business_id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+      businessId,
+      JSON.stringify(snapshot),
+      new Date().toISOString()
+    );
+  }
+
+  async loadCatalog(businessId: string): Promise<{ snapshot: CatalogSnapshot; updatedAt: string } | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<{ payload: string; updated_at: string }>(
+      'SELECT payload, updated_at FROM catalog_cache WHERE business_id = ?',
+      businessId
+    );
+    if (!row) return null;
+    return {
+      snapshot: JSON.parse(row.payload) as CatalogSnapshot,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  async enqueueCashOrder(
+    businessId: string,
+    input: CreateOrderInput,
+    totalCentavos: Centavos
+  ): Promise<void> {
+    if (!canQueueOffline(input.payment.method)) {
+      throw new Error('Only cash orders can be queued offline.');
+    }
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT OR IGNORE INTO order_outbox (idempotency_key, business_id, branch_id, payload, total_centavos, status, last_error, created_at)
+       VALUES (?, ?, ?, ?, ?, 'local', NULL, ?)`,
+      input.idempotencyKey,
+      businessId,
+      input.branchId,
+      JSON.stringify(input),
+      totalCentavos,
+      new Date().toISOString()
+    );
+  }
+
+  async listPendingOrders(businessId: string): Promise<OutboxOrder[]> {
+    const db = await this.getDb();
+    const rows = await db.getAllAsync<{
+      idempotency_key: string;
+      business_id: string;
+      branch_id: string;
+      payload: string;
+      total_centavos: number;
+      status: OutboxStatus;
+      last_error: string | null;
+      created_at: string;
+    }>(
+      'SELECT * FROM order_outbox WHERE business_id = ? ORDER BY created_at ASC',
+      businessId
+    );
+    return rows.map((r) => ({
+      idempotencyKey: r.idempotency_key,
+      businessId: r.business_id,
+      branchId: r.branch_id,
+      payload: JSON.parse(r.payload) as CreateOrderInput,
+      totalCentavos: r.total_centavos,
+      status: r.status,
+      lastError: r.last_error,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async setStatus(idempotencyKey: string, status: OutboxStatus, lastError: string | null): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      'UPDATE order_outbox SET status = ?, last_error = ? WHERE idempotency_key = ?',
+      status,
+      lastError,
+      idempotencyKey
+    );
+  }
+
+  async removeConfirmed(idempotencyKey: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('DELETE FROM order_outbox WHERE idempotency_key = ?', idempotencyKey);
+  }
+}
+
+export const offlineStore = new OfflineStore();
