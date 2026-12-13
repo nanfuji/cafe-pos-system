@@ -85,10 +85,10 @@ export function PosScreen() {
   // Modals
   const [customizing, setCustomizing] = useState<Product | null>(null);
   const [chosenIds, setChosenIds] = useState<Set<string>>(new Set());
-  const [selectedSub, setSelectedSub] = useState<SubstituteIngredient | undefined>(undefined);
+  const [selectedSub, setSelectedSub] = useState<SubstituteIngredient | 'regular' | null>(null);
   const [selectedAddons, setSelectedAddons] = useState<AddonIngredient[]>([]);
-  const [iceLevel, setIceLevel] = useState<'Normal Ice' | 'Less Ice'>('Normal Ice');
-  const [sweetLevel, setSweetLevel] = useState<'Normal Sweet' | 'Less Sweet'>('Normal Sweet');
+  const [iceLevel, setIceLevel] = useState<'Normal Ice' | 'Less Ice' | null>(null);
+  const [sweetLevel, setSweetLevel] = useState<'Normal Sweet' | 'Less Sweet' | null>(null);
   const [itemQty, setItemQty] = useState(1);
   const [itemNote, setItemNote] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
@@ -246,17 +246,11 @@ export function PosScreen() {
   };
 
   const openCustomizeModal = (product: Product) => {
-    const defaults = new Set<string>();
-    for (const grp of product.optionGroups) {
-      if (grp.isRequired && grp.choices[0]) {
-        defaults.add(grp.choices[0].id);
-      }
-    }
-    setChosenIds(defaults);
-    setSelectedSub(undefined);
+    setChosenIds(new Set());
+    setSelectedSub(null);
     setSelectedAddons([]);
-    setIceLevel('Normal Ice');
-    setSweetLevel('Normal Sweet');
+    setIceLevel(null);
+    setSweetLevel(null);
     setItemQty(1);
     setItemNote('');
     setCustomError(null);
@@ -313,7 +307,8 @@ export function PosScreen() {
     if (sweetLevel === 'Less Sweet') noteParts.push('Less Sweet');
     if (itemNote.trim()) noteParts.push(itemNote.trim());
     try {
-      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), selectedSub, selectedAddons);
+      const subObj = selectedSub && selectedSub !== 'regular' ? selectedSub : undefined;
+      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), subObj, selectedAddons);
       bumpCart();
       setCustomizing(null);
     } catch (e) {
@@ -752,15 +747,15 @@ export function PosScreen() {
                   <Text style={styles.groupTitle}>Milk / Substitute</Text>
                   <View style={styles.choiceWrap}>
                     <Pressable
-                      onPress={() => setSelectedSub(undefined)}
-                      style={[styles.chip, !selectedSub && styles.chipActive]}
+                      onPress={() => setSelectedSub('regular')}
+                      style={[styles.chip, selectedSub === 'regular' && styles.chipActive]}
                     >
-                      <Text style={[styles.chipText, !selectedSub && styles.chipTextActive]}>
+                      <Text style={[styles.chipText, selectedSub === 'regular' && styles.chipTextActive]}>
                         Regular
                       </Text>
                     </Pressable>
                     {substitutes.map((s) => {
-                      const active = selectedSub?.id === s.id;
+                      const active = selectedSub !== 'regular' && selectedSub?.id === s.id;
                       return (
                         <Pressable
                           key={s.id}
