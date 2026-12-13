@@ -91,6 +91,9 @@ export function InventoryScreen() {
   const [ingThreshold, setIngThreshold] = useState('10');
   const [ingSubEnabled, setIngSubEnabled] = useState(false);
   const [ingSubPrice, setIngSubPrice] = useState('50.00');
+  const [ingAddonEnabled, setIngAddonEnabled] = useState(false);
+  const [ingAddonPrice, setIngAddonPrice] = useState('30.00');
+  const [ingAddonQty, setIngAddonQty] = useState('1');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -106,6 +109,9 @@ export function InventoryScreen() {
   const [editThreshold, setEditThreshold] = useState('10');
   const [editSubEnabled, setEditSubEnabled] = useState(false);
   const [editSubPrice, setEditSubPrice] = useState('');
+  const [editAddonEnabled, setEditAddonEnabled] = useState(false);
+  const [editAddonPrice, setEditAddonPrice] = useState('');
+  const [editAddonQty, setEditAddonQty] = useState('1');
 
   const load = useCallback(async () => {
     if (!activeContext || !activeBranch) {
@@ -155,6 +161,9 @@ export function InventoryScreen() {
     setEditThreshold(String(item.lowStockThreshold));
     setEditSubEnabled(item.substitutePrice !== null);
     setEditSubPrice(item.substitutePrice !== null ? (item.substitutePrice / 100).toFixed(2) : '50.00');
+    setEditAddonEnabled(item.addonPrice !== null);
+    setEditAddonPrice(item.addonPrice !== null ? (item.addonPrice / 100).toFixed(2) : '30.00');
+    setEditAddonQty(item.addonQty !== null ? String(item.addonQty) : '1');
     setFormError(null);
   };
 
@@ -178,6 +187,21 @@ export function InventoryScreen() {
         return;
       }
     }
+    let addonCentavos: number | null = null;
+    let addonQtyVal: number | null = null;
+    if (ingAddonEnabled) {
+      addonCentavos = parsePesoToCentavos(ingAddonPrice);
+      if (addonCentavos === null) {
+        setFormError('Enter a valid add-on price.');
+        return;
+      }
+      const parsedQty = Number.parseFloat(ingAddonQty);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        setFormError('Add-on deduction quantity must be greater than 0.');
+        return;
+      }
+      addonQtyVal = parsedQty;
+    }
     setBusy(true);
     try {
       await repo.createIngredient(activeContext.business.id, {
@@ -185,10 +209,14 @@ export function InventoryScreen() {
         unit: ingUnit,
         lowStockThreshold: threshold,
         substitutePrice: subCentavos,
+        addonPrice: addonCentavos,
+        addonQty: addonQtyVal,
       });
       setAddOpen(false);
       setIngName('');
       setIngSubEnabled(false);
+      setIngAddonEnabled(false);
+      setIngAddonQty('1');
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -247,6 +275,21 @@ export function InventoryScreen() {
         return;
       }
     }
+    let addonCentavos: number | null = null;
+    let addonQtyVal: number | null = null;
+    if (editAddonEnabled) {
+      addonCentavos = parsePesoToCentavos(editAddonPrice);
+      if (addonCentavos === null) {
+        setFormError('Enter a valid add-on price.');
+        return;
+      }
+      const parsedQty = Number.parseFloat(editAddonQty);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        setFormError('Add-on deduction quantity must be greater than 0.');
+        return;
+      }
+      addonQtyVal = parsedQty;
+    }
     setBusy(true);
     try {
       await repo.updateIngredient(activeContext.business.id, managing.id, {
@@ -254,6 +297,8 @@ export function InventoryScreen() {
         unit: editUnit,
         lowStockThreshold: threshold,
         substitutePrice: subCentavos,
+        addonPrice: addonCentavos,
+        addonQty: addonQtyVal,
       });
       setManaging(null);
       await load();
@@ -302,6 +347,8 @@ export function InventoryScreen() {
               onPress={() => {
                 setFormError(null);
                 setIngSubEnabled(false);
+                setIngAddonEnabled(false);
+                setIngAddonQty('1');
                 setAddOpen(true);
               }}
             />
@@ -399,6 +446,9 @@ export function InventoryScreen() {
                       {item.quantity} {item.unit} · {status.toUpperCase()}
                       {item.substitutePrice !== null
                         ? ` · Sub +${formatCentavos(item.substitutePrice, currency)}`
+                        : ''}
+                      {item.addonPrice !== null
+                        ? ` · Extra +${formatCentavos(item.addonPrice, currency)} (${item.addonQty ?? 1} ${item.unit})`
                         : ''}
                     </Text>
                   </View>
@@ -503,6 +553,28 @@ export function InventoryScreen() {
                   keyboardType="decimal-pad"
                   placeholder="50.00"
                 />
+              ) : null}
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Enable Extra / Add-on (e.g. Extra Shot)</Text>
+                <Switch value={ingAddonEnabled} onValueChange={setIngAddonEnabled} />
+              </View>
+              {ingAddonEnabled ? (
+                <>
+                  <TextField
+                    label={`POS Add-on Upcharge (${currency})`}
+                    value={ingAddonPrice}
+                    onChangeText={setIngAddonPrice}
+                    keyboardType="decimal-pad"
+                    placeholder="30.00"
+                  />
+                  <TextField
+                    label={`Deduct Qty per Extra (${ingUnit})`}
+                    value={ingAddonQty}
+                    onChangeText={setIngAddonQty}
+                    keyboardType="decimal-pad"
+                    placeholder="1"
+                  />
+                </>
               ) : null}
               <View style={styles.actions}>
                 <Button
@@ -627,6 +699,28 @@ export function InventoryScreen() {
                       keyboardType="decimal-pad"
                       placeholder="50.00"
                     />
+                  ) : null}
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchLabel}>Enable Extra / Add-on</Text>
+                    <Switch value={editAddonEnabled} onValueChange={setEditAddonEnabled} />
+                  </View>
+                  {editAddonEnabled ? (
+                    <>
+                      <TextField
+                        label={`POS Add-on Upcharge (${currency})`}
+                        value={editAddonPrice}
+                        onChangeText={setEditAddonPrice}
+                        keyboardType="decimal-pad"
+                        placeholder="30.00"
+                      />
+                      <TextField
+                        label={`Deduct Qty per Extra (${editUnit})`}
+                        value={editAddonQty}
+                        onChangeText={setEditAddonQty}
+                        keyboardType="decimal-pad"
+                        placeholder="1"
+                      />
+                    </>
                   ) : null}
                   <View style={styles.actions}>
                     <Button

@@ -71,6 +71,18 @@ describe('CartService', () => {
     expect(cart.totals().total).toBe(17000);
   });
 
+  it('adds inventory-backed add-ons to cart totals and merges matching addon sets', () => {
+    const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    const reg = latte.optionGroups[0]!.choices[0]!;
+    const extraShot = { id: 'ing-esp', name: 'Espresso', unit: 'shots', addonPrice: 3000, addonQty: 1 };
+    const extraSyrup = { id: 'ing-syr', name: 'Vanilla Syrup', unit: 'ml', addonPrice: 1500, addonQty: 15 };
+    cart.addItem(latte, [reg], 1, undefined, undefined, [extraShot, extraSyrup]);
+    cart.addItem(latte, [reg], 1, undefined, undefined, [extraSyrup, extraShot]);
+    expect(cart.getItems()).toHaveLength(1);
+    expect(cart.itemCount()).toBe(2);
+    expect(cart.totals().total).toBe(33000);
+  });
+
   it('applies per-item percentage discount only to that item', () => {
     const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
     const reg = latte.optionGroups[0]!.choices[0]!;

@@ -60,6 +60,14 @@ export interface SubstituteIngredient {
   substitutePrice: Centavos;
 }
 
+export interface AddonIngredient {
+  id: string;
+  name: string;
+  unit: string;
+  addonPrice: Centavos;
+  addonQty: number;
+}
+
 export interface RecipeLine {
   ingredientId: string;
   quantity: number;

@@ -17,6 +17,7 @@ import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { parsePesoToCentavos } from '../../domain/money';
 import {
+  AddonIngredient,
   Category,
   OptionChoice,
   OrderReceipt,
@@ -53,6 +54,7 @@ export function PosScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [substitutes, setSubstitutes] = useState<SubstituteIngredient[]>([]);
+  const [addons, setAddons] = useState<AddonIngredient[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -84,6 +86,7 @@ export function PosScreen() {
   const [customizing, setCustomizing] = useState<Product | null>(null);
   const [chosenIds, setChosenIds] = useState<Set<string>>(new Set());
   const [selectedSub, setSelectedSub] = useState<SubstituteIngredient | undefined>(undefined);
+  const [selectedAddons, setSelectedAddons] = useState<AddonIngredient[]>([]);
   const [iceLevel, setIceLevel] = useState<'Normal Ice' | 'Less Ice'>('Normal Ice');
   const [sweetLevel, setSweetLevel] = useState<'Normal Sweet' | 'Less Sweet'>('Normal Sweet');
   const [itemQty, setItemQty] = useState(1);
@@ -155,6 +158,7 @@ export function PosScreen() {
         setCategories(cached.snapshot.categories);
         setProducts(cached.snapshot.products);
         setSubstitutes(cached.snapshot.substitutes ?? []);
+        setAddons(cached.snapshot.addons ?? []);
         setLoading(false);
         hasCached = true;
       }
@@ -168,6 +172,7 @@ export function PosScreen() {
       setCategories(snap.categories);
       setProducts(snap.products);
       setSubstitutes(snap.substitutes);
+      setAddons(snap.addons ?? []);
       await offlineStore.saveCatalog(activeContext.business.id, snap);
     } catch (e) {
       const norm = normalizeError(e);
@@ -249,6 +254,7 @@ export function PosScreen() {
     }
     setChosenIds(defaults);
     setSelectedSub(undefined);
+    setSelectedAddons([]);
     setIceLevel('Normal Ice');
     setSweetLevel('Normal Sweet');
     setItemQty(1);
@@ -259,12 +265,18 @@ export function PosScreen() {
 
   const handleProductPress = (product: Product) => {
     if (!product.isAvailable) return;
-    if (product.optionGroups.length === 0 && substitutes.length === 0) {
+    if (product.optionGroups.length === 0 && substitutes.length === 0 && addons.length === 0) {
       cart.addItem(product, [], 1);
       bumpCart();
       return;
     }
     openCustomizeModal(product);
+  };
+
+  const toggleAddon = (addon: AddonIngredient) => {
+    setSelectedAddons((prev) =>
+      prev.some((a) => a.id === addon.id) ? prev.filter((a) => a.id !== addon.id) : [...prev, addon]
+    );
   };
 
   const toggleChoice = (groupId: string, choiceId: string, isMulti: boolean) => {
@@ -301,7 +313,7 @@ export function PosScreen() {
     if (sweetLevel === 'Less Sweet') noteParts.push('Less Sweet');
     if (itemNote.trim()) noteParts.push(itemNote.trim());
     try {
-      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), selectedSub);
+      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), selectedSub, selectedAddons);
       bumpCart();
       setCustomizing(null);
     } catch (e) {
@@ -381,6 +393,7 @@ export function PosScreen() {
         productId: i.product.id,
         choiceIds: i.choices.map((c) => c.id),
         ...(i.substitute ? { substituteIngredientId: i.substitute.id } : {}),
+        ...(i.addons && i.addons.length > 0 ? { addonIngredientIds: i.addons.map((a) => a.id) } : {}),
         ...(i.discountBps ? { discountBps: i.discountBps } : {}),
         quantity: i.quantity,
         note: i.note,
@@ -452,11 +465,12 @@ export function PosScreen() {
             <View key={item.key} style={styles.cartRow}>
               <Pressable style={{ flex: 1 }} onPress={() => openItemDiscount(item)}>
                 <Text style={styles.cartItemName}>{item.product.name}</Text>
-                {item.choices.length > 0 || item.substitute ? (
+                {item.choices.length > 0 || item.substitute || (item.addons && item.addons.length > 0) ? (
                   <Text style={styles.cartItemMeta}>
                     {[
                       ...item.choices.map((c) => c.name),
                       ...(item.substitute ? [`Sub ${item.substitute.name}`] : []),
+                      ...(item.addons ?? []).map((a) => `Extra ${a.name}`),
                     ].join(', ')}
                   </Text>
                 ) : null}
@@ -755,6 +769,28 @@ export function PosScreen() {
                         >
                           <Text style={[styles.chipText, active && styles.chipTextActive]}>
                             Sub {s.name} (+{formatCentavos(s.substitutePrice, currency)})
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              {addons.length > 0 ? (
+                <View style={{ marginBottom: theme.spacing.md }}>
+                  <Text style={styles.groupTitle}>Extras / Add-ons (Deducts Inventory)</Text>
+                  <View style={styles.choiceWrap}>
+                    {addons.map((a) => {
+                      const active = selectedAddons.some((sa) => sa.id === a.id);
+                      return (
+                        <Pressable
+                          key={a.id}
+                          onPress={() => toggleAddon(a)}
+                          style={[styles.chip, active && styles.chipActive]}
+                        >
+                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            + Extra {a.name} (+{formatCentavos(a.addonPrice, currency)})
                           </Text>
                         </Pressable>
                       );

@@ -1,12 +1,13 @@
 import { Centavos, mulDivRound } from '../money';
 import { CartLine, Discount, OrderTotals, PricingConfig, PricingService } from '../pricing';
-import { OptionChoice, Product, SubstituteIngredient } from '../entities/types';
+import { AddonIngredient, OptionChoice, Product, SubstituteIngredient } from '../entities/types';
 
 export interface CartItem {
   key: string;
   product: Product;
   choices: OptionChoice[];
   substitute?: SubstituteIngredient;
+  addons?: AddonIngredient[];
   quantity: number;
   note?: string;
   discountBps?: number;
@@ -50,7 +51,8 @@ export class CartService {
     selectedChoices: OptionChoice[],
     quantity = 1,
     note?: string,
-    substitute?: SubstituteIngredient
+    substitute?: SubstituteIngredient,
+    addons?: AddonIngredient[]
   ): void {
     if (!Number.isInteger(quantity) || quantity < 1) {
       throw new RangeError('Quantity must be at least 1');
@@ -68,9 +70,11 @@ export class CartService {
     }
 
     const sortedChoices = [...selectedChoices].sort((a, b) => a.id.localeCompare(b.id));
+    const sortedAddons = addons && addons.length > 0 ? [...addons].sort((a, b) => a.id.localeCompare(b.id)) : undefined;
     const trimmedNote = note?.trim() || undefined;
     const subKey = substitute?.id ?? '';
-    const key = `${product.id}:${sortedChoices.map((c) => c.id).join(',')}:${subKey}:${trimmedNote ?? ''}`;
+    const addonKey = sortedAddons ? sortedAddons.map((a) => a.id).join(',') : '';
+    const key = `${product.id}:${sortedChoices.map((c) => c.id).join(',')}:${subKey}:${addonKey}:${trimmedNote ?? ''}`;
 
     const existing = this.items.find((i) => i.key === key);
     if (existing) {
@@ -81,6 +85,7 @@ export class CartService {
         product,
         choices: sortedChoices,
         substitute,
+        addons: sortedAddons,
         quantity,
         note: trimmedNote,
       });
@@ -119,6 +124,7 @@ export class CartService {
         ...(item.substitute
           ? [{ name: `Sub ${item.substitute.name}`, priceDelta: item.substitute.substitutePrice }]
           : []),
+        ...(item.addons ?? []).map((a) => ({ name: `Extra ${a.name}`, priceDelta: a.addonPrice })),
       ],
       quantity: item.quantity,
     }));

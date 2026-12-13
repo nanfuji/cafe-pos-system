@@ -1,12 +1,13 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeError } from '../../core/errors/AppError';
 import { Centavos } from '../../domain/money';
-import { Category, OptionChoice, OptionGroup, Product, RecipeLine, SubstituteIngredient } from '../../domain/entities/types';
+import { AddonIngredient, Category, OptionChoice, OptionGroup, Product, RecipeLine, SubstituteIngredient } from '../../domain/entities/types';
 
 export interface CatalogSnapshot {
   categories: Category[];
   products: Product[];
   substitutes: SubstituteIngredient[];
+  addons?: AddonIngredient[];
 }
 
 export interface ProductAdminDetails {
@@ -40,7 +41,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
   constructor(private readonly db: SupabaseClient) {}
 
   async fetchCatalog(businessId: string): Promise<CatalogSnapshot> {
-    const [catRes, prodRes, grpRes, chcRes, subRes] = await Promise.all([
+    const [catRes, prodRes, grpRes, chcRes, subRes, addonRes] = await Promise.all([
       this.db
         .from('categories')
         .select('id, name, sort_order')
@@ -72,6 +73,13 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .is('archived_at', null)
         .not('substitute_price', 'is', null)
         .order('name'),
+      this.db
+        .from('ingredients')
+        .select('id, name, unit, addon_price, addon_qty')
+        .eq('business_id', businessId)
+        .is('archived_at', null)
+        .not('addon_price', 'is', null)
+        .order('name'),
     ]);
 
     if (catRes.error) throw normalizeError(catRes.error);
@@ -79,6 +87,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
     if (grpRes.error) throw normalizeError(grpRes.error);
     if (chcRes.error) throw normalizeError(chcRes.error);
     if (subRes.error) throw normalizeError(subRes.error);
+    if (addonRes.error) throw normalizeError(addonRes.error);
 
     const choicesByGroup = new Map<string, OptionChoice[]>();
     for (const c of chcRes.data ?? []) {
@@ -137,7 +146,15 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       substitutePrice: Number(s.substitute_price),
     }));
 
-    return { categories, products, substitutes };
+    const addons: AddonIngredient[] = (addonRes.data ?? []).map((a) => ({
+      id: String(a.id),
+      name: String(a.name),
+      unit: String(a.unit),
+      addonPrice: Number(a.addon_price),
+      addonQty: a.addon_qty === null || a.addon_qty === undefined ? 1 : Number(a.addon_qty),
+    }));
+
+    return { categories, products, substitutes, addons };
   }
 
   async fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails> {
