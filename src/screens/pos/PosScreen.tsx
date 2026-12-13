@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.sm,
     color: theme.colors.textPrimary,
   },
-  catBar: { flexGrow: 0, marginBottom: theme.spacing.md },
+  catBar: { flexGrow: 0, flexShrink: 0, minHeight: 40, marginBottom: theme.spacing.md },
   catBarContent: { alignItems: 'center', paddingVertical: 2 },
   chip: {
     paddingHorizontal: theme.spacing.md,

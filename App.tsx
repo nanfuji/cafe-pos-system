@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { SplashOverlay } from './src/components/SplashOverlay';
 import { AuthProvider, useAuth } from './src/modules/authentication/AuthContext';
@@ -17,6 +17,59 @@ import { SettingsScreen } from './src/screens/settings/SettingsScreen';
 import { theme } from './src/theme/tokens';
 
 const Tab = createBottomTabNavigator();
+
+function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        backgroundColor: theme.colors.surface,
+        borderTopWidth: 1,
+        borderTopColor: theme.colors.border,
+        paddingTop: 6,
+        paddingBottom: Math.max(insets.bottom, 6),
+        paddingHorizontal: 6,
+        gap: 4,
+      }}
+    >
+      {state.routes.map((route, index) => {
+        const focused = state.index === index;
+        const label = descriptors[route.key]?.options.title ?? route.name;
+        return (
+          <Pressable
+            key={route.key}
+            onPress={() => {
+              if (!focused) navigation.navigate(route.name);
+            }}
+            style={{
+              flex: 1,
+              minHeight: 40,
+              borderRadius: theme.radii.md,
+              backgroundColor: focused ? theme.colors.primary : 'transparent',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 4,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={{
+                fontSize: 12,
+                fontWeight: focused ? '700' : '600',
+                color: focused ? theme.colors.textInverse : theme.colors.textSecondary,
+              }}
+            >
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 function RootNavigator() {
   const { loading, session, activeContext, hasPermission } = useAuth();
@@ -39,28 +92,9 @@ function RootNavigator() {
 
   return (
     <Tab.Navigator
+      tabBar={(props) => <AstroTabBar {...props} />}
       screenOptions={{
         headerShown: false,
-        tabBarIconStyle: { display: 'none' },
-        tabBarActiveTintColor: theme.colors.textInverse,
-        tabBarInactiveTintColor: theme.colors.textSecondary,
-        tabBarActiveBackgroundColor: theme.colors.primary,
-        tabBarLabelPosition: 'beside-icon',
-        tabBarLabelStyle: {
-          fontSize: 13,
-          fontWeight: '700',
-          marginLeft: 0,
-        },
-        tabBarItemStyle: {
-          marginHorizontal: 4,
-          marginVertical: 6,
-          borderRadius: theme.radii.md,
-        },
-        tabBarStyle: {
-          height: 58,
-          backgroundColor: theme.colors.surface,
-          borderTopColor: theme.colors.border,
-        },
       }}
     >
       <Tab.Screen name="POS" component={PosScreen} />
