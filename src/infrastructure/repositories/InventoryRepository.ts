@@ -68,6 +68,15 @@ export class SupabaseInventoryRepository {
     if (error) throw normalizeError(error);
   }
 
+  async archiveIngredient(businessId: string, ingredientId: string): Promise<void> {
+    const { error } = await this.db
+      .from('ingredients')
+      .update({ archived_at: new Date().toISOString() })
+      .eq('id', ingredientId)
+      .eq('business_id', businessId);
+    if (error) throw normalizeError(error);
+  }
+
   async adjustStock(input: {
     branchId: string;
     ingredientId: string;
@@ -86,13 +95,21 @@ export class SupabaseInventoryRepository {
     return Number(data);
   }
 
-  async fetchMovements(branchId: string, limit = 30): Promise<InventoryMovementItem[]> {
-    const { data, error } = await this.db
+  async fetchMovements(
+    branchId: string,
+    options: { startIso?: string; endIso?: string; ascending?: boolean; limit?: number } = {}
+  ): Promise<InventoryMovementItem[]> {
+    let query = this.db
       .from('inventory_movements')
       .select('id, delta, reason, note, created_at, ingredients!inner(name, unit)')
-      .eq('branch_id', branchId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
+      .eq('branch_id', branchId);
+
+    if (options.startIso) query = query.gte('created_at', options.startIso);
+    if (options.endIso) query = query.lt('created_at', options.endIso);
+
+    const { data, error } = await query
+      .order('created_at', { ascending: options.ascending ?? false })
+      .limit(options.limit ?? 50);
 
     if (error) throw normalizeError(error);
 

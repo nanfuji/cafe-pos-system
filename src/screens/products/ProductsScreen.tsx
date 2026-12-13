@@ -68,7 +68,7 @@ export function ProductsScreen() {
     setEditingProduct(null);
     setName('');
     setPriceInput('');
-    setSelectedCatId(categories[0]?.id ?? null);
+    setSelectedCatId(categories[0]?.id ?? NEW_CAT_SENTINEL);
     setNewCategoryName('');
     setHasHotIced(false);
     setAddons([]);
@@ -81,7 +81,7 @@ export function ProductsScreen() {
     setEditingProduct(product);
     setName(product.name);
     setPriceInput((product.price / 100).toFixed(2));
-    setSelectedCatId(product.categoryId);
+    setSelectedCatId(product.categoryId ?? categories[0]?.id ?? NEW_CAT_SENTINEL);
     setNewCategoryName('');
     const servingGrp = product.optionGroups.find((g) => g.name === 'Serving');
     const addonGrp = product.optionGroups.find((g) => g.name === 'Add-ons');
@@ -129,6 +129,12 @@ export function ProductsScreen() {
           const created = await repo.createCategory(activeContext.business.id, trimmedCat);
           resolvedCatId = created.id;
         }
+      }
+
+      if (!resolvedCatId) {
+        setFormError('Please select or create a category.');
+        setBusy(false);
+        return;
       }
 
       const parsedAddons: Array<{ name: string; priceDelta: number }> = [];
@@ -260,17 +266,9 @@ export function ProductsScreen() {
                 keyboardType="decimal-pad"
               />
 
-              {/* Category dropdown / selector presented AHEAD of new-category text input */}
+              {/* Category selector presented AHEAD of new-category text input */}
               <Text style={styles.fieldLabel}>Category</Text>
               <View style={styles.catGrid}>
-                <Pressable
-                  onPress={() => setSelectedCatId(null)}
-                  style={[styles.chip, selectedCatId === null && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, selectedCatId === null && styles.chipTextActive]}>
-                    None
-                  </Text>
-                </Pressable>
                 {categories.map((c) => {
                   const active = selectedCatId === c.id;
                   return (
@@ -313,51 +311,6 @@ export function ProductsScreen() {
                 <Text style={styles.switchLabel}>Hot / Iced Sub-Category</Text>
                 <Switch value={hasHotIced} onValueChange={setHasHotIced} />
               </View>
-
-              <View style={styles.switchRow}>
-                <Text style={styles.fieldLabel}>Extras / Add-ons (optional)</Text>
-                <Pressable
-                  onPress={() => setAddons((prev) => [...prev, { name: '', priceInput: '0.00' }])}
-                >
-                  <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.accent }}>
-                    + Add Extra
-                  </Text>
-                </Pressable>
-              </View>
-              {addons.map((a, idx) => (
-                <View key={idx} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
-                  <View style={{ flex: 2 }}>
-                    <TextField
-                      label="Extra Name"
-                      value={a.name}
-                      onChangeText={(txt) =>
-                        setAddons((prev) =>
-                          prev.map((row, i) => (i === idx ? { ...row, name: txt } : row))
-                        )
-                      }
-                      placeholder="e.g. Sub Oat Milk"
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <TextField
-                      label={`+${currency}`}
-                      value={a.priceInput}
-                      onChangeText={(txt) =>
-                        setAddons((prev) =>
-                          prev.map((row, i) => (i === idx ? { ...row, priceInput: txt } : row))
-                        )
-                      }
-                      keyboardType="decimal-pad"
-                    />
-                  </View>
-                  <Button
-                    label="×"
-                    variant="secondary"
-                    onPress={() => setAddons((prev) => prev.filter((_, i) => i !== idx))}
-                    style={{ marginBottom: theme.spacing.md }}
-                  />
-                </View>
-              ))}
 
               {editingProduct ? (
                 <View style={styles.switchRow}>

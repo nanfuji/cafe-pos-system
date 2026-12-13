@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -27,12 +28,52 @@ import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
 const UNITS: IngredientUnit[] = ['ml', 'g', 'pc', 'shot'];
+type MovDateFilter = 'today' | 'yesterday' | 'all' | 'custom';
+
+function parseYmd(raw: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
+    return null;
+  }
+  return d;
+}
+
+function getTodayYmd(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+}
+
+function getMovWindow(
+  filter: MovDateFilter,
+  customDate: string
+): { startIso?: string; endIso?: string } | null {
+  if (filter === 'all') return {};
+  if (filter === 'custom') {
+    const start = parseYmd(customDate);
+    if (!start) return null;
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { startIso: start.toISOString(), endIso: end.toISOString() };
+  }
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  if (filter === 'yesterday') start.setDate(start.getDate() - 1);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { startIso: start.toISOString(), endIso: end.toISOString() };
+}
 
 export function InventoryScreen() {
   const { activeContext, activeBranch } = useAuth();
   const repo = useMemo(() => new SupabaseInventoryRepository(getSupabaseClient()), []);
 
   const [tab, setTab] = useState<'stock' | 'history'>('stock');
+  const [movFilter, setMovFilter] = useState<MovDateFilter>('today');
+  const [customDate, setCustomDate] = useState(getTodayYmd);
+  const [sortAsc, setSortAsc] = useState(false);
+
   const [items, setItems] = useState<IngredientStock[]>([]);
   const [movements, setMovements] = useState<InventoryMovementItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,12 +100,22 @@ export function InventoryScreen() {
       setLoading(false);
       return;
     }
+    const win = getMovWindow(movFilter, customDate);
+    if (!win) {
+      setErrorMsg('Enter a valid date as YYYY-MM-DD.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     try {
       const [stockList, movList] = await Promise.all([
         repo.fetchIngredientsWithStock(activeContext.business.id, activeBranch.id),
-        repo.fetchMovements(activeBranch.id),
+        repo.fetchMovements(activeBranch.id, {
+          startIso: win.startIso,
+          endIso: win.endIso,
+          ascending: sortAsc,
+        }),
       ]);
       setItems(stockList);
       setMovements(movList);
@@ -73,7 +124,7 @@ export function InventoryScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeContext, activeBranch, repo]);
+  }, [activeContext, activeBranch, movFilter, customDate, sortAsc, repo]);
 
   useEffect(() => {
     void load();
@@ -106,6 +157,29 @@ export function InventoryScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const confirmDeleteIngredient = (ing: IngredientStock) => {
+    if (!activeContext) return;
+    Alert.alert(
+      `Delete ${ing.name}?`,
+      'This removes the ingredient from active inventory while preserving historical movement records.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await repo.archiveIngredient(activeContext.business.id, ing.id);
+              await load();
+            } catch (e) {
+              setErrorMsg(normalizeError(e).userMessage);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleAdjust = async () => {
@@ -169,6 +243,49 @@ export function InventoryScreen() {
         </Pressable>
       </View>
 
+      {tab === 'history' ? (
+        <View style={{ marginBottom: theme.spacing.md }}>
+          <View style={styles.controlsRow}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, flex: 1 }}>
+              {(
+                [
+                  ['today', 'Today'],
+                  ['yesterday', 'Yesterday'],
+                  ['all', 'All'],
+                  ['custom', 'Custom'],
+                ] as const
+              ).map(([k, label]) => (
+                <Pressable
+                  key={k}
+                  onPress={() => setMovFilter(k)}
+                  style={[styles.chip, movFilter === k && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, movFilter === k && styles.chipTextActive]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable onPress={() => setSortAsc((s) => !s)} style={styles.chip}>
+              <Text style={styles.chipText}>{sortAsc ? 'Oldest ↑' : 'Newest ↓'}</Text>
+            </Pressable>
+          </View>
+          {movFilter === 'custom' ? (
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginTop: 8 }}>
+              <View style={{ flex: 1 }}>
+                <TextField
+                  label="Date (YYYY-MM-DD)"
+                  value={customDate}
+                  onChangeText={setCustomDate}
+                  placeholder="2026-12-13"
+                />
+              </View>
+              <Button label="Apply" onPress={load} style={{ marginBottom: theme.spacing.md }} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
 
       {tab === 'stock' ? (
@@ -198,17 +315,24 @@ export function InventoryScreen() {
                       {item.quantity} {item.unit} · {status.toUpperCase()}
                     </Text>
                   </View>
-                  <Button
-                    label="Adjust"
-                    variant="secondary"
-                    onPress={() => {
-                      setAdjusting(item);
-                      setReason('restock');
-                      setDeltaInput('');
-                      setNoteInput('');
-                      setFormError(null);
-                    }}
-                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Button
+                      label="Adjust"
+                      variant="secondary"
+                      onPress={() => {
+                        setAdjusting(item);
+                        setReason('restock');
+                        setDeltaInput('');
+                        setNoteInput('');
+                        setFormError(null);
+                      }}
+                    />
+                    <Button
+                      label="Delete"
+                      variant="secondary"
+                      onPress={() => confirmDeleteIngredient(item)}
+                    />
+                  </View>
                 </View>
               </Card>
             );
@@ -222,7 +346,9 @@ export function InventoryScreen() {
           onRefresh={load}
           contentContainerStyle={{ gap: theme.spacing.sm }}
           ListEmptyComponent={
-            <Text style={styles.empty}>{loading ? 'Loading...' : 'No stock movements yet.'}</Text>
+            <Text style={styles.empty}>
+              {loading ? 'Loading...' : 'No stock movements for this period.'}
+            </Text>
           }
           renderItem={({ item }) => (
             <Card>
@@ -230,8 +356,10 @@ export function InventoryScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.itemName}>{item.ingredientName}</Text>
                   <Text style={styles.meta}>
-                    {item.reason.toUpperCase()} {item.note ? `· ${item.note}` : ''}
+                    {item.reason.toUpperCase()}
+                    {item.note ? ` · ${item.note}` : ''}
                   </Text>
+                  <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
                 </View>
                 <Text
                   style={[
@@ -364,17 +492,23 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
   },
   title: { fontSize: 22, fontWeight: '700', color: theme.colors.primary },
+  controlsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
   chips: { flexDirection: 'row', gap: 8, marginBottom: theme.spacing.md },
   chip: {
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs + 2,
     borderRadius: theme.radii.pill,
     backgroundColor: theme.colors.surfaceMuted,
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
   chipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
-  chipText: { fontSize: 13, fontWeight: '600', color: theme.colors.textPrimary },
+  chipText: { fontSize: 12, fontWeight: '600', color: theme.colors.textPrimary },
   chipTextActive: { color: theme.colors.textInverse },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   itemName: { fontSize: 16, fontWeight: '600', color: theme.colors.textPrimary },

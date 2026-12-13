@@ -196,6 +196,15 @@ export function PosScreen() {
     }
   }, [activeCategories, selectedCategoryId]);
 
+  const extraCatalogItems = useMemo(() => {
+    const extraCatIds = new Set(
+      categories
+        .filter((c) => ['extras', 'add-ons', 'addons'].includes(c.name.trim().toLowerCase()))
+        .map((c) => c.id)
+    );
+    return products.filter((p) => p.isAvailable && p.categoryId && extraCatIds.has(p.categoryId));
+  }, [categories, products]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -525,7 +534,12 @@ export function PosScreen() {
             style={styles.searchInput}
           />
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catBar}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.catBar}
+            contentContainerStyle={styles.catBarContent}
+          >
             <Pressable
               onPress={() => setSelectedCategoryId(null)}
               style={[styles.chip, selectedCategoryId === null && styles.chipActive]}
@@ -642,6 +656,27 @@ export function PosScreen() {
                 onChangeText={setItemNote}
                 placeholder="e.g. Less ice, extra hot"
               />
+              {extraCatalogItems.length > 0 ? (
+                <View style={{ marginBottom: theme.spacing.md }}>
+                  <Text style={styles.groupTitle}>Extras / Add-ons (Tap to add to order)</Text>
+                  <View style={styles.choiceWrap}>
+                    {extraCatalogItems.map((extra) => (
+                      <Pressable
+                        key={extra.id}
+                        onPress={() => {
+                          cart.addItem(extra, [], 1);
+                          bumpCart();
+                        }}
+                        style={styles.chip}
+                      >
+                        <Text style={styles.chipText}>
+                          + {extra.name} ({formatCentavos(extra.price, currency)})
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
               <View style={styles.qtyRow}>
                 <Text style={styles.groupTitle}>Quantity</Text>
                 <View style={styles.qtyControls}>
@@ -839,18 +874,21 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.sm,
     color: theme.colors.textPrimary,
   },
-  catBar: { maxHeight: 46, marginBottom: theme.spacing.md },
+  catBar: { flexGrow: 0, marginBottom: theme.spacing.md },
+  catBarContent: { alignItems: 'center', paddingVertical: 2 },
   chip: {
     paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
+    paddingVertical: theme.spacing.xs + 2,
     borderRadius: theme.radii.pill,
     backgroundColor: theme.colors.surfaceMuted,
     borderWidth: 1,
     borderColor: theme.colors.border,
     marginRight: theme.spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
-  chipText: { fontSize: 13, fontWeight: '600', color: theme.colors.textPrimary },
+  chipText: { fontSize: 12, fontWeight: '600', color: theme.colors.textPrimary },
   chipTextActive: { color: theme.colors.textInverse },
   productCard: {
     flex: 1,
