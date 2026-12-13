@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { parsePesoToCentavos } from '../../domain/money';
@@ -26,26 +27,50 @@ import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type DateFilter = 'today' | 'yesterday' | 'all';
+type DateFilter = 'today' | 'yesterday' | 'all' | 'custom';
 
-function getDayWindow(filter: DateFilter): {
+function getTodayYmd(): string {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+}
+
+function parseYmd(raw: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
+    return null;
+  }
+  return d;
+}
+
+function getDayWindow(
+  filter: DateFilter,
+  customDate: string
+): {
   startIso?: string;
   endIso?: string;
   shiftDate: string;
-} {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const todayStr = `${y}-${m}-${d}`;
+} | null {
+  const todayStr = getTodayYmd();
 
   if (filter === 'all') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
     return { shiftDate: todayStr };
   }
 
-  const start = new Date(now);
+  if (filter === 'custom') {
+    const start = parseYmd(customDate);
+    if (!start) return null;
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return {
+      startIso: start.toISOString(),
+      endIso: end.toISOString(),
+      shiftDate: customDate.trim(),
+    };
+  }
+
+  const start = new Date();
   start.setHours(0, 0, 0, 0);
   if (filter === 'yesterday') start.setDate(start.getDate() - 1);
   const end = new Date(start);
@@ -70,6 +95,7 @@ export function OrdersScreen() {
   const canProcessPayments = hasPermission('payments.process');
 
   const [dateFilter, setDateFilter] = useState<DateFilter>('today');
+  const [customDate, setCustomDate] = useState(getTodayYmd);
   const [sortAsc, setSortAsc] = useState(false);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [register, setRegister] = useState<RegisterSummary | null>(null);
@@ -93,9 +119,14 @@ export function OrdersScreen() {
       setLoading(false);
       return;
     }
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win) {
+      setErrorMsg('Select a valid date.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
-    const win = getDayWindow(dateFilter);
     const regStart = win.startIso ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
     const regEnd = win.endIso ?? new Date(Date.now() + 60_000).toISOString();
 
@@ -117,7 +148,7 @@ export function OrdersScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeBranch, activeContext, dateFilter, sortAsc, repo]);
+  }, [activeBranch, activeContext, dateFilter, customDate, sortAsc, repo]);
 
   useEffect(() => {
     void loadOrders();
@@ -173,8 +204,13 @@ export function OrdersScreen() {
     setSavingPetty(true);
     setPettyError(null);
     try {
-      const { shiftDate } = getDayWindow(dateFilter);
-      await repo.setPettyCash(activeBranch.id, shiftDate, centavos, pettyNote);
+      const win = getDayWindow(dateFilter, customDate);
+      if (!win) {
+        setPettyError('Select a valid date.');
+        setSavingPetty(false);
+        return;
+      }
+      await repo.setPettyCash(activeBranch.id, win.shiftDate, centavos, pettyNote);
       setPettyOpen(false);
       await loadOrders();
     } catch (e) {
@@ -223,6 +259,7 @@ export function OrdersScreen() {
               ['today', 'Today'],
               ['yesterday', 'Yesterday'],
               ['all', 'All'],
+              ['custom', 'Custom'],
             ] as const
           ).map(([k, label]) => (
             <Pressable
@@ -241,6 +278,15 @@ export function OrdersScreen() {
         </Pressable>
       </View>
 
+      {dateFilter === 'custom' ? (
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+          <View style={{ flex: 1 }}>
+            <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
+          </View>
+          <Button label="Apply" onPress={loadOrders} style={{ marginBottom: theme.spacing.md }} />
+        </View>
+      ) : null}
+
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
 
       {/* Register & Sales Tally */}
@@ -248,7 +294,14 @@ export function OrdersScreen() {
         <Card style={{ marginBottom: theme.spacing.md }}>
           <View style={styles.row}>
             <Text style={styles.tallyTitle}>
-              {dateFilter === 'yesterday' ? "Yesterday's" : dateFilter === 'all' ? '30-Day' : "Today's"} Register Tally
+              {dateFilter === 'yesterday'
+                ? "Yesterday's"
+                : dateFilter === 'custom'
+                ? `${customDate}`
+                : dateFilter === 'all'
+                ? '30-Day'
+                : "Today's"}{' '}
+              Register Tally
             </Text>
             {canProcessPayments && dateFilter !== 'all' ? (
               <Pressable onPress={openPettyModal}>
