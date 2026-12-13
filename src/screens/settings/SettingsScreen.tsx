@@ -28,7 +28,6 @@ export function SettingsScreen() {
     activeContext,
     activeBranch,
     selectBusiness,
-    selectBranch,
     hasPermission,
     createBusiness,
     refreshContexts,
@@ -36,7 +35,6 @@ export function SettingsScreen() {
   } = useAuth();
 
   const repo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
-  const canManageBranches = hasPermission('branches.manage');
   const canManageBusiness = hasPermission('business.manage');
   const canManageEmployees = hasPermission('employees.manage');
 
@@ -47,11 +45,6 @@ export function SettingsScreen() {
   // New Business modal
   const [bizOpen, setBizOpen] = useState(false);
   const [bizName, setBizName] = useState('');
-
-  // Branch modal
-  const [branchOpen, setBranchOpen] = useState(false);
-  const [branchName, setBranchName] = useState('');
-  const [branchAddr, setBranchAddr] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Business tax settings modal
@@ -112,27 +105,6 @@ export function SettingsScreen() {
       setBizOpen(false);
       setBizName('');
       setInfoMsg('New cafe created and selected.');
-    } catch (e) {
-      setModalError(normalizeError(e).userMessage);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreateBranch = async () => {
-    if (!activeContext || !branchName.trim()) {
-      setModalError('Branch name is required.');
-      return;
-    }
-    setBusy(true);
-    setModalError(null);
-    try {
-      await repo.createBranch(activeContext.business.id, branchName, branchAddr);
-      setBranchOpen(false);
-      setBranchName('');
-      setBranchAddr('');
-      await refreshContexts();
-      setInfoMsg('Branch added.');
     } catch (e) {
       setModalError(normalizeError(e).userMessage);
     } finally {
@@ -260,33 +232,6 @@ export function SettingsScreen() {
           </Card>
         ) : null}
 
-        {activeContext ? (
-          <Card style={styles.section}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.label}>Active Branch</Text>
-              {canManageBranches ? (
-                <Pressable onPress={() => { setModalError(null); setBranchOpen(true); }}>
-                  <Text style={styles.link}>+ Add Branch</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <View style={styles.chips}>
-              {activeContext.branches.map((b) => {
-                const active = b.id === activeBranch?.id;
-                return (
-                  <Pressable
-                    key={b.id}
-                    onPress={() => selectBranch(b.id)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{b.name}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </Card>
-        ) : null}
-
         {canManageEmployees ? (
           <Card style={styles.section}>
             <View style={styles.rowBetween}>
@@ -332,24 +277,6 @@ export function SettingsScreen() {
               <View style={styles.actions}>
                 <Button label="Cancel" variant="secondary" onPress={() => setBizOpen(false)} style={{ flex: 1 }} />
                 <Button label="Create" onPress={handleCreateBusiness} loading={busy} style={{ flex: 1 }} />
-              </View>
-            </ScrollView>
-          </Card>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Add Branch Modal */}
-      <Modal visible={branchOpen} animationType="slide" transparent>
-        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Card style={styles.modalCard}>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>New Branch</Text>
-              {modalError ? <Banner message={modalError} tone="danger" /> : null}
-              <TextField label="Branch Name" value={branchName} onChangeText={setBranchName} placeholder="e.g. Makati Branch" />
-              <TextField label="Address (optional)" value={branchAddr} onChangeText={setBranchAddr} placeholder="Street, City" />
-              <View style={styles.actions}>
-                <Button label="Cancel" variant="secondary" onPress={() => setBranchOpen(false)} style={{ flex: 1 }} />
-                <Button label="Create" onPress={handleCreateBranch} loading={busy} style={{ flex: 1 }} />
               </View>
             </ScrollView>
           </Card>
