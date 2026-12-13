@@ -30,6 +30,7 @@ export function SettingsScreen() {
     selectBusiness,
     selectBranch,
     hasPermission,
+    createBusiness,
     refreshContexts,
     signOut,
   } = useAuth();
@@ -42,6 +43,10 @@ export function SettingsScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  // New Business modal
+  const [bizOpen, setBizOpen] = useState(false);
+  const [bizName, setBizName] = useState('');
 
   // Branch modal
   const [branchOpen, setBranchOpen] = useState(false);
@@ -93,6 +98,25 @@ export function SettingsScreen() {
     setTaxInclusive(activeContext.business.taxInclusive);
     setCurrency(activeContext.business.currency);
     setTaxOpen(true);
+  };
+
+  const handleCreateBusiness = async () => {
+    if (!bizName.trim()) {
+      setModalError('Business name is required.');
+      return;
+    }
+    setBusy(true);
+    setModalError(null);
+    try {
+      await createBusiness(bizName.trim(), 'coffee_shop');
+      setBizOpen(false);
+      setBizName('');
+      setInfoMsg('New cafe created and selected.');
+    } catch (e) {
+      setModalError(normalizeError(e).userMessage);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateBranch = async () => {
@@ -208,7 +232,12 @@ export function SettingsScreen() {
 
         {contexts.length > 0 ? (
           <Card style={styles.section}>
-            <Text style={styles.label}>Business</Text>
+            <View style={styles.rowBetween}>
+              <Text style={styles.label}>Business</Text>
+              <Pressable onPress={() => { setModalError(null); setBizOpen(true); }}>
+                <Text style={styles.link}>+ New Cafe</Text>
+              </Pressable>
+            </View>
             <View style={styles.chips}>
               {contexts.map((c) => {
                 const active = c.business.id === activeContext?.business.id;
@@ -286,6 +315,28 @@ export function SettingsScreen() {
 
         <Button label="Sign Out" variant="danger" onPress={signOut} />
       </ScrollView>
+
+      {/* New Business Modal */}
+      <Modal visible={bizOpen} animationType="slide" transparent>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Card style={styles.modalCard}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>New Cafe / Business</Text>
+              {modalError ? <Banner message={modalError} tone="danger" /> : null}
+              <TextField
+                label="Business Name"
+                value={bizName}
+                onChangeText={setBizName}
+                placeholder="e.g. Astro Coffee BGC"
+              />
+              <View style={styles.actions}>
+                <Button label="Cancel" variant="secondary" onPress={() => setBizOpen(false)} style={{ flex: 1 }} />
+                <Button label="Create" onPress={handleCreateBusiness} loading={busy} style={{ flex: 1 }} />
+              </View>
+            </ScrollView>
+          </Card>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Add Branch Modal */}
       <Modal visible={branchOpen} animationType="slide" transparent>
