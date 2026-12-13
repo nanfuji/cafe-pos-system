@@ -803,7 +803,7 @@ export function PosScreen() {
                 label="Item Note (optional)"
                 value={itemNote}
                 onChangeText={setItemNote}
-                placeholder="e.g. Less ice, extra hot"
+                placeholder=""
               />
               {extraCatalogItems.length > 0 ? (
                 <View style={{ marginBottom: theme.spacing.md }}>

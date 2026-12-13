@@ -481,9 +481,14 @@ export function OrdersScreen() {
                         setExpenseOpen(true);
                       }}
                     >
-                      <Text style={styles.meta}>
-                        {ex.description} {canProcessPayments ? '(Edit)' : ''}
-                      </Text>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.meta}>
+                          {ex.description} {canProcessPayments ? '(Edit)' : ''}
+                        </Text>
+                        <Text style={[styles.meta, { fontSize: 11 }]}>
+                          {new Date(ex.createdAt).toLocaleString()}
+                        </Text>
+                      </View>
                       <Text style={[styles.meta, { color: theme.colors.danger, fontWeight: '700' }]}>
                         -{formatCentavos(ex.amount, currency)}
                       </Text>
