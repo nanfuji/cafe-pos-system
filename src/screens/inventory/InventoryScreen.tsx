@@ -531,40 +531,22 @@ export function InventoryScreen() {
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>Manage · {managing?.name}</Text>
-              {formError ? <Banner message={formError} tone="danger" /> : null}
-
-              <View style={[styles.chips, { marginBottom: theme.spacing.md }]}>
+              <View style={styles.modalHeaderRow}>
+                <Text style={[styles.modalTitle, { marginBottom: 0, flex: 1 }]}>
+                  Manage · {managing?.name}
+                </Text>
                 <Pressable
                   onPress={() => {
-                    setManageSection('adjust');
+                    setManageSection((s) => (s === 'adjust' ? 'edit' : 'adjust'));
                     setFormError(null);
                   }}
-                  style={[styles.chip, manageSection === 'adjust' && styles.chipActive]}
                 >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      manageSection === 'adjust' && styles.chipTextActive,
-                    ]}
-                  >
-                    Adjust Stock
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setManageSection('edit');
-                    setFormError(null);
-                  }}
-                  style={[styles.chip, manageSection === 'edit' && styles.chipActive]}
-                >
-                  <Text
-                    style={[styles.chipText, manageSection === 'edit' && styles.chipTextActive]}
-                  >
-                    Edit Ingredient
+                  <Text style={styles.editHeaderLink}>
+                    {manageSection === 'adjust' ? 'Edit Ingredient' : 'Adjust Stock'}
                   </Text>
                 </Pressable>
               </View>
+              {formError ? <Banner message={formError} tone="danger" /> : null}
 
               {manageSection === 'adjust' ? (
                 <>
@@ -722,6 +704,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.colors.primary,
     marginBottom: theme.spacing.md,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: theme.spacing.md,
+    gap: 8,
+  },
+  editHeaderLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: theme.colors.accent,
   },
   label: { fontSize: 13, fontWeight: '600', color: theme.colors.textSecondary, marginBottom: 6 },
   switchRow: {
