@@ -582,6 +582,7 @@ export function PosScreen() {
                 disabled={!item.isAvailable}
                 style={({ pressed }) => [
                   styles.productCard,
+                  { maxWidth: isTablet ? '32%' : '48%' },
                   !item.isAvailable && { opacity: 0.45 },
                   pressed && { opacity: 0.85 },
                 ]}

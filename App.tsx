@@ -41,25 +41,23 @@ function RootNavigator() {
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
+        tabBarIconStyle: { display: 'none' },
         tabBarActiveTintColor: theme.colors.textInverse,
         tabBarInactiveTintColor: theme.colors.textSecondary,
         tabBarActiveBackgroundColor: theme.colors.primary,
+        tabBarLabelPosition: 'beside-icon',
         tabBarLabelStyle: {
-          fontSize: 12,
+          fontSize: 13,
           fontWeight: '700',
+          marginLeft: 0,
         },
         tabBarItemStyle: {
-          margin: 4,
+          marginHorizontal: 4,
+          marginVertical: 6,
           borderRadius: theme.radii.md,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.12,
-          shadowRadius: 4,
-          elevation: 3,
         },
         tabBarStyle: {
-          height: 64,
-          paddingBottom: 6,
+          height: 58,
           backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.border,
         },
