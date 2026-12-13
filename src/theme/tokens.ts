@@ -1,16 +1,16 @@
 export const theme = {
   colors: {
-    background: '#FAF6F2',       // Warm oat-milk neutral
-    surface: '#FFFFFF',
-    surfaceMuted: '#F2ECE6',
-    border: '#E5DDD5',
-    textPrimary: '#231715',      // Dark espresso
-    textSecondary: '#6E5D57',
+    background: '#F6EFE6',       // Warm beige
+    surface: '#FFFDF9',          // Soft cream card
+    surfaceMuted: '#EDE3D5',     // Sand beige
+    border: '#E0D3C3',
+    textPrimary: '#1E1B18',      // Charcoal ink
+    textSecondary: '#6B5E53',    // Warm taupe
     textInverse: '#FFFFFF',
-    primary: '#4A2C2A',          // Roasted espresso
-    primaryPressed: '#361F1D',
-    accent: '#B5693A',           // Caramel crema
-    accentSoft: '#F6E8DF',
+    primary: '#F25400',          // Astro vibrant orange
+    primaryPressed: '#CC4600',
+    accent: '#D94B00',           // Deep burnt orange
+    accentSoft: '#FDE8DC',       // Soft peach-orange
     success: '#2E6F40',
     successSoft: '#E6F2E9',
     warning: '#B26B00',

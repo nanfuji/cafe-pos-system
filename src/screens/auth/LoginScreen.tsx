@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { useAuth } from '../../modules/authentication/AuthContext';
@@ -65,7 +65,11 @@ export function LoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <View style={styles.cardWrap}>
-            <Text style={styles.brand}>Cafe POS</Text>
+            <Image
+              source={require('../../../assets/logos/astro-orange-on-white.png')}
+              style={styles.logo}
+              resizeMode="contain"
+            />
             <Text style={styles.subtitle}>
               {mode === 'signin'
                 ? 'Sign in to your shift'
@@ -150,11 +154,12 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
   },
-  brand: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: theme.colors.primary,
-    textAlign: 'center',
+  logo: {
+    width: 150,
+    height: 84,
+    alignSelf: 'center',
+    borderRadius: 16,
+    marginBottom: theme.spacing.xs,
   },
   subtitle: {
     fontSize: 15,

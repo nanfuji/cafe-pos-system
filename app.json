@@ -1,10 +1,16 @@
 {
   "expo": {
-    "name": "Cafe POS",
+    "name": "Astro POS",
     "slug": "cafe-pos",
     "version": "0.1.0",
     "orientation": "default",
     "userInterfaceStyle": "light",
+    "icon": "./assets/logos/astro-white-on-black.png",
+    "splash": {
+      "image": "./assets/logos/astro-orange-on-white.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F6EFE6"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cafepos.app"
