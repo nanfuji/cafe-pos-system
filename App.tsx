@@ -102,9 +102,7 @@ function RootNavigator() {
       {hasPermission('reports.view') ? (
         <Tab.Screen name="Dashboard" component={DashboardScreen} />
       ) : null}
-      {hasPermission('inventory.manage') ? (
-        <Tab.Screen name="Inventory" component={InventoryScreen} />
-      ) : null}
+      <Tab.Screen name="Inventory" component={InventoryScreen} />
       {hasPermission('products.manage') ? (
         <Tab.Screen name="Products" component={ProductsScreen} />
       ) : null}

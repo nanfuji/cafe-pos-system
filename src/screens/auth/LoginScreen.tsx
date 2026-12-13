@@ -13,6 +13,7 @@ export function LoginScreen() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -33,6 +34,10 @@ export function LoginScreen() {
       setErrorMsg('Please enter your full name.');
       return;
     }
+    if (mode === 'signup' && password !== confirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
 
     setBusy(true);
     try {
@@ -44,6 +49,7 @@ export function LoginScreen() {
           setInfoMsg('Account created. Check your email to confirm before signing in.');
           setMode('signin');
           setPassword('');
+          setConfirmPassword('');
         }
       } else {
         await resetPassword(email);
@@ -108,6 +114,17 @@ export function LoginScreen() {
                   value={password}
                   onChangeText={setPassword}
                   placeholder="Minimum 8 characters"
+                  secureTextEntry
+                  autoCapitalize="none"
+                />
+              ) : null}
+
+              {mode === 'signup' ? (
+                <TextField
+                  label="Confirm Password"
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  placeholder="Re-enter your password"
                   secureTextEntry
                   autoCapitalize="none"
                 />

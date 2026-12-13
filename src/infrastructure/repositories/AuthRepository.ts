@@ -63,6 +63,11 @@ export class SupabaseAuthRepository implements IAuthRepository {
   }
 
   async loadMemberContexts(): Promise<MemberContext[]> {
+    const { data: userData, error: userErr } = await this.db.auth.getUser();
+    if (userErr) throw normalizeError(userErr);
+    const uid = userData.user?.id;
+    if (!uid) return [];
+
     const { data: members, error } = await this.db
       .from('business_members')
       .select(`
@@ -72,6 +77,7 @@ export class SupabaseAuthRepository implements IAuthRepository {
         businesses!inner ( id, name, business_type, currency, timezone, settings, deleted_at ),
         roles!inner ( key, name, role_permissions ( permission_code ) )
       `)
+      .eq('user_id', uid)
       .eq('is_active', true)
       .is('businesses.deleted_at', null);
 
