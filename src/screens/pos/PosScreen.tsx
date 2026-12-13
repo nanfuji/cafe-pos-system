@@ -516,7 +516,7 @@ export function PosScreen() {
           value={orderNotes}
           onChangeText={setOrderNotes}
           maxLength={500}
-          placeholder="Order note (e.g. Less ice, dine-in)..."
+          placeholder="Order note"
           placeholderTextColor={theme.colors.textSecondary}
           style={[styles.searchInput, { marginTop: theme.spacing.sm, marginBottom: 0 }]}
         />

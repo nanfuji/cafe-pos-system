@@ -49,7 +49,6 @@ export function ProductsScreen() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [hasHotIced, setHasHotIced] = useState(false);
   const [recipeRows, setRecipeRows] = useState<Array<{ ingredientId: string; qtyInput: string }>>([]);
-  const [subQtyInput, setSubQtyInput] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -88,7 +87,6 @@ export function ProductsScreen() {
     setNewCategoryName('');
     setHasHotIced(false);
     setRecipeRows([]);
-    setSubQtyInput('');
     setIsAvailable(true);
     setFormError(null);
     setModalOpen(true);
@@ -105,7 +103,6 @@ export function ProductsScreen() {
     const servingGrp = product.optionGroups.find((g) => g.name === 'Serving');
     setHasHotIced(Boolean(servingGrp));
     setRecipeRows([]);
-    setSubQtyInput('');
     setIsAvailable(product.isAvailable);
     setFormError(null);
     setModalOpen(true);
@@ -113,7 +110,6 @@ export function ProductsScreen() {
     try {
       const details = await repo.fetchProductAdminDetails(activeContext.business.id, product.id);
       setCostInput((details.cost / 100).toFixed(2));
-      setSubQtyInput(details.substituteQty !== null ? String(details.substituteQty) : '');
       setRecipeRows(
         details.recipe.map((r) => ({ ingredientId: r.ingredientId, qtyInput: String(r.quantity) }))
       );
@@ -155,16 +151,6 @@ export function ProductsScreen() {
       parsedRecipe.push({ ingredientId: row.ingredientId, quantity: q });
     }
 
-    let parsedSubQty: number | null = null;
-    if (subQtyInput.trim()) {
-      const sq = Number.parseFloat(subQtyInput);
-      if (!Number.isFinite(sq) || sq <= 0) {
-        setFormError('Substitute consumption quantity must be greater than 0.');
-        return;
-      }
-      parsedSubQty = sq;
-    }
-
     setBusy(true);
     try {
       let resolvedCatId: string | null = selectedCatId === NEW_CAT_SENTINEL ? null : selectedCatId;
@@ -198,7 +184,6 @@ export function ProductsScreen() {
         name: name.trim(),
         price: priceCentavos,
         cost: costCentavos,
-        substituteQty: parsedSubQty,
         isAvailable,
         hasHotIced,
         addons: [],
@@ -427,14 +412,6 @@ export function ProductsScreen() {
                   </View>
                 );
               })}
-
-              <TextField
-                label="Substitute Ingredient Consumption (optional, e.g. 180 ml Oat Milk)"
-                value={subQtyInput}
-                onChangeText={setSubQtyInput}
-                keyboardType="decimal-pad"
-                placeholder="Defaults to milk recipe qty (or 180)"
-              />
 
               {editingProduct ? (
                 <View style={styles.switchRow}>

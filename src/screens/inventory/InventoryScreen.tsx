@@ -91,6 +91,7 @@ export function InventoryScreen() {
   const [ingThreshold, setIngThreshold] = useState('10');
   const [ingSubEnabled, setIngSubEnabled] = useState(false);
   const [ingSubPrice, setIngSubPrice] = useState('50.00');
+  const [ingSubQty, setIngSubQty] = useState('');
   const [ingAddonEnabled, setIngAddonEnabled] = useState(false);
   const [ingAddonPrice, setIngAddonPrice] = useState('30.00');
   const [ingAddonQty, setIngAddonQty] = useState('1');
@@ -109,6 +110,7 @@ export function InventoryScreen() {
   const [editThreshold, setEditThreshold] = useState('10');
   const [editSubEnabled, setEditSubEnabled] = useState(false);
   const [editSubPrice, setEditSubPrice] = useState('');
+  const [editSubQty, setEditSubQty] = useState('');
   const [editAddonEnabled, setEditAddonEnabled] = useState(false);
   const [editAddonPrice, setEditAddonPrice] = useState('');
   const [editAddonQty, setEditAddonQty] = useState('1');
@@ -161,6 +163,7 @@ export function InventoryScreen() {
     setEditThreshold(String(item.lowStockThreshold));
     setEditSubEnabled(item.substitutePrice !== null);
     setEditSubPrice(item.substitutePrice !== null ? (item.substitutePrice / 100).toFixed(2) : '50.00');
+    setEditSubQty(item.substituteQty !== null ? String(item.substituteQty) : '');
     setEditAddonEnabled(item.addonPrice !== null);
     setEditAddonPrice(item.addonPrice !== null ? (item.addonPrice / 100).toFixed(2) : '30.00');
     setEditAddonQty(item.addonQty !== null ? String(item.addonQty) : '1');
@@ -180,11 +183,20 @@ export function InventoryScreen() {
       return;
     }
     let subCentavos: number | null = null;
+    let subQtyVal: number | null = null;
     if (ingSubEnabled) {
       subCentavos = parsePesoToCentavos(ingSubPrice);
       if (subCentavos === null) {
         setFormError('Enter a valid substitute price.');
         return;
+      }
+      if (ingSubQty.trim()) {
+        const parsedSubQty = Number.parseFloat(ingSubQty);
+        if (!Number.isFinite(parsedSubQty) || parsedSubQty <= 0) {
+          setFormError('Substitute deduction quantity must be greater than 0.');
+          return;
+        }
+        subQtyVal = parsedSubQty;
       }
     }
     let addonCentavos: number | null = null;
@@ -209,12 +221,14 @@ export function InventoryScreen() {
         unit: ingUnit,
         lowStockThreshold: threshold,
         substitutePrice: subCentavos,
+        substituteQty: subQtyVal,
         addonPrice: addonCentavos,
         addonQty: addonQtyVal,
       });
       setAddOpen(false);
       setIngName('');
       setIngSubEnabled(false);
+      setIngSubQty('');
       setIngAddonEnabled(false);
       setIngAddonQty('1');
       await load();
@@ -268,11 +282,20 @@ export function InventoryScreen() {
       return;
     }
     let subCentavos: number | null = null;
+    let subQtyVal: number | null = null;
     if (editSubEnabled) {
       subCentavos = parsePesoToCentavos(editSubPrice);
       if (subCentavos === null) {
         setFormError('Enter a valid substitute price.');
         return;
+      }
+      if (editSubQty.trim()) {
+        const parsedSubQty = Number.parseFloat(editSubQty);
+        if (!Number.isFinite(parsedSubQty) || parsedSubQty <= 0) {
+          setFormError('Substitute deduction quantity must be greater than 0.');
+          return;
+        }
+        subQtyVal = parsedSubQty;
       }
     }
     let addonCentavos: number | null = null;
@@ -297,6 +320,7 @@ export function InventoryScreen() {
         unit: editUnit,
         lowStockThreshold: threshold,
         substitutePrice: subCentavos,
+        substituteQty: subQtyVal,
         addonPrice: addonCentavos,
         addonQty: addonQtyVal,
       });
@@ -546,13 +570,22 @@ export function InventoryScreen() {
                 <Switch value={ingSubEnabled} onValueChange={setIngSubEnabled} />
               </View>
               {ingSubEnabled ? (
-                <TextField
-                  label={`POS Substitute Upcharge (${currency})`}
-                  value={ingSubPrice}
-                  onChangeText={setIngSubPrice}
-                  keyboardType="decimal-pad"
-                  placeholder="50.00"
-                />
+                <>
+                  <TextField
+                    label={`POS Substitute Upcharge (${currency})`}
+                    value={ingSubPrice}
+                    onChangeText={setIngSubPrice}
+                    keyboardType="decimal-pad"
+                    placeholder="50.00"
+                  />
+                  <TextField
+                    label={`Deduct Qty per Extra (${ingUnit})`}
+                    value={ingSubQty}
+                    onChangeText={setIngSubQty}
+                    keyboardType="decimal-pad"
+                    placeholder="Optional (defaults to recipe milk qty)"
+                  />
+                </>
               ) : null}
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>Enable Extra / Add-on (e.g. Extra Shot)</Text>
@@ -692,13 +725,22 @@ export function InventoryScreen() {
                     <Switch value={editSubEnabled} onValueChange={setEditSubEnabled} />
                   </View>
                   {editSubEnabled ? (
-                    <TextField
-                      label={`POS Substitute Upcharge (${currency})`}
-                      value={editSubPrice}
-                      onChangeText={setEditSubPrice}
-                      keyboardType="decimal-pad"
-                      placeholder="50.00"
-                    />
+                    <>
+                      <TextField
+                        label={`POS Substitute Upcharge (${currency})`}
+                        value={editSubPrice}
+                        onChangeText={setEditSubPrice}
+                        keyboardType="decimal-pad"
+                        placeholder="50.00"
+                      />
+                      <TextField
+                        label={`Deduct Qty per Extra (${editUnit})`}
+                        value={editSubQty}
+                        onChangeText={setEditSubQty}
+                        keyboardType="decimal-pad"
+                        placeholder="Optional (defaults to recipe milk qty)"
+                      />
+                    </>
                   ) : null}
                   <View style={styles.switchRow}>
                     <Text style={styles.switchLabel}>Enable Extra / Add-on</Text>

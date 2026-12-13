@@ -9,6 +9,7 @@ export interface IngredientStock {
   unit: IngredientUnit;
   lowStockThreshold: number;
   substitutePrice: number | null;
+  substituteQty: number | null;
   addonPrice: number | null;
   addonQty: number | null;
   quantity: number;
@@ -31,7 +32,7 @@ export class SupabaseInventoryRepository {
     const [ingRes, stkRes] = await Promise.all([
       this.db
         .from('ingredients')
-        .select('id, name, unit, low_stock_threshold, substitute_price, addon_price, addon_qty')
+        .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty')
         .eq('business_id', businessId)
         .is('archived_at', null)
         .order('name'),
@@ -55,6 +56,8 @@ export class SupabaseInventoryRepository {
       unit: i.unit as IngredientUnit,
       lowStockThreshold: Number(i.low_stock_threshold),
       substitutePrice: i.substitute_price === null ? null : Number(i.substitute_price),
+      substituteQty:
+        i.substitute_qty === null || i.substitute_qty === undefined ? null : Number(i.substitute_qty),
       addonPrice: i.addon_price === null || i.addon_price === undefined ? null : Number(i.addon_price),
       addonQty: i.addon_qty === null || i.addon_qty === undefined ? null : Number(i.addon_qty),
       quantity: qtyMap.get(String(i.id)) ?? 0,
@@ -68,6 +71,7 @@ export class SupabaseInventoryRepository {
       unit: IngredientUnit;
       lowStockThreshold: number;
       substitutePrice?: number | null;
+      substituteQty?: number | null;
       addonPrice?: number | null;
       addonQty?: number | null;
     }
@@ -78,6 +82,7 @@ export class SupabaseInventoryRepository {
       unit: input.unit,
       low_stock_threshold: input.lowStockThreshold,
       substitute_price: input.substitutePrice ?? null,
+      substitute_qty: input.substituteQty ?? null,
       addon_price: input.addonPrice ?? null,
       addon_qty: input.addonQty ?? null,
     });
@@ -92,6 +97,7 @@ export class SupabaseInventoryRepository {
       unit: IngredientUnit;
       lowStockThreshold: number;
       substitutePrice: number | null;
+      substituteQty: number | null;
       addonPrice: number | null;
       addonQty: number | null;
     }
@@ -103,6 +109,7 @@ export class SupabaseInventoryRepository {
         unit: input.unit,
         low_stock_threshold: input.lowStockThreshold,
         substitute_price: input.substitutePrice,
+        substitute_qty: input.substituteQty,
         addon_price: input.addonPrice,
         addon_qty: input.addonQty,
       })
