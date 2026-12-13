@@ -1,24 +1,17 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeError } from '../../core/errors/AppError';
 import { Centavos } from '../../domain/money';
-import { Category, OptionChoice, OptionGroup, Product } from '../../domain/entities/types';
+import { Category, OptionChoice, OptionGroup, Product, RecipeLine, SubstituteIngredient } from '../../domain/entities/types';
 
 export interface CatalogSnapshot {
   categories: Category[];
   products: Product[];
+  substitutes: SubstituteIngredient[];
 }
 
-export interface CreateProductInput {
-  categoryId: string | null;
-  name: string;
-  price: Centavos;
-}
-
-export interface UpdateProductInput {
-  categoryId: string | null;
-  name: string;
-  price: Centavos;
-  isAvailable: boolean;
+export interface ProductAdminDetails {
+  cost: Centavos;
+  recipe: RecipeLine[];
 }
 
 export interface SaveProductWithOptionsInput {
@@ -26,13 +19,16 @@ export interface SaveProductWithOptionsInput {
   categoryId: string | null;
   name: string;
   price: Centavos;
+  cost: Centavos;
   isAvailable: boolean;
   hasHotIced: boolean;
   addons: Array<{ name: string; priceDelta: Centavos }>;
+  recipe: RecipeLine[];
 }
 
 export interface ICatalogRepository {
   fetchCatalog(businessId: string): Promise<CatalogSnapshot>;
+  fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails>;
   createCategory(businessId: string, name: string, sortOrder?: number): Promise<Category>;
   saveProductWithOptions(businessId: string, input: SaveProductWithOptionsInput): Promise<string>;
   archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void>;
@@ -42,7 +38,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
   constructor(private readonly db: SupabaseClient) {}
 
   async fetchCatalog(businessId: string): Promise<CatalogSnapshot> {
-    const [catRes, prodRes, grpRes, chcRes] = await Promise.all([
+    const [catRes, prodRes, grpRes, chcRes, subRes] = await Promise.all([
       this.db
         .from('categories')
         .select('id, name, sort_order')
@@ -67,12 +63,20 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .eq('business_id', businessId)
         .eq('is_available', true)
         .order('sort_order'),
+      this.db
+        .from('ingredients')
+        .select('id, name, substitute_price')
+        .eq('business_id', businessId)
+        .is('archived_at', null)
+        .not('substitute_price', 'is', null)
+        .order('name'),
     ]);
 
     if (catRes.error) throw normalizeError(catRes.error);
     if (prodRes.error) throw normalizeError(prodRes.error);
     if (grpRes.error) throw normalizeError(grpRes.error);
     if (chcRes.error) throw normalizeError(chcRes.error);
+    if (subRes.error) throw normalizeError(subRes.error);
 
     const choicesByGroup = new Map<string, OptionChoice[]>();
     for (const c of chcRes.data ?? []) {
@@ -125,7 +129,39 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       };
     });
 
-    return { categories, products };
+    const substitutes: SubstituteIngredient[] = (subRes.data ?? []).map((s) => ({
+      id: String(s.id),
+      name: String(s.name),
+      substitutePrice: Number(s.substitute_price),
+    }));
+
+    return { categories, products, substitutes };
+  }
+
+  async fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails> {
+    const [costRes, recRes] = await Promise.all([
+      this.db
+        .from('product_costs')
+        .select('cost')
+        .eq('product_id', productId)
+        .eq('business_id', businessId)
+        .maybeSingle(),
+      this.db
+        .from('recipe_items')
+        .select('ingredient_id, quantity')
+        .eq('product_id', productId)
+        .eq('business_id', businessId),
+    ]);
+    if (costRes.error) throw normalizeError(costRes.error);
+    if (recRes.error) throw normalizeError(recRes.error);
+
+    return {
+      cost: costRes.data ? Number(costRes.data.cost) : 0,
+      recipe: (recRes.data ?? []).map((r) => ({
+        ingredientId: String(r.ingredient_id),
+        quantity: Number(r.quantity),
+      })),
+    };
   }
 
   async createCategory(businessId: string, name: string, sortOrder = 0): Promise<Category> {
@@ -148,6 +184,8 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       p_is_available: input.isAvailable,
       p_has_hot_iced: input.hasHotIced,
       p_addons: input.addons.map((a) => ({ name: a.name.trim(), price_delta: a.priceDelta })),
+      p_cost: input.cost,
+      p_recipe: input.recipe.map((r) => ({ ingredient_id: r.ingredientId, quantity: r.quantity })),
     });
     if (error) throw normalizeError(error);
     return String(data);

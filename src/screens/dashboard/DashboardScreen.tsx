@@ -167,12 +167,35 @@ export function DashboardScreen() {
                 <Text style={styles.kpiVal}>{formatCentavos(summary.totalSales, currency)}</Text>
               </Card>
               <Card style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Orders</Text>
-                <Text style={styles.kpiVal}>{summary.orderCount}</Text>
+                <Text style={styles.kpiLabel}>Gross Profit</Text>
+                <Text style={[styles.kpiVal, { color: theme.colors.success }]}>
+                  {formatCentavos(summary.grossProfit, currency)}
+                </Text>
               </Card>
               <Card style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Avg. Ticket</Text>
-                <Text style={styles.kpiVal}>{formatCentavos(summary.avgOrderValue, currency)}</Text>
+                <Text style={styles.kpiLabel}>Cash Sales</Text>
+                <Text style={styles.kpiVal}>{formatCentavos(summary.cashSales, currency)}</Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>QR Sales</Text>
+                <Text style={styles.kpiVal}>{formatCentavos(summary.qrSales, currency)}</Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Total Refunds</Text>
+                <Text
+                  style={[
+                    styles.kpiVal,
+                    summary.totalRefunds > 0 && { color: theme.colors.danger },
+                  ]}
+                >
+                  {formatCentavos(summary.totalRefunds, currency)}
+                </Text>
+              </Card>
+              <Card style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Orders · Avg</Text>
+                <Text style={styles.kpiVal}>
+                  {summary.orderCount} · {formatCentavos(summary.avgOrderValue, currency)}
+                </Text>
               </Card>
               <Card style={styles.kpiCard}>
                 <Text style={styles.kpiLabel}>Low Stock Alerts</Text>

@@ -18,7 +18,9 @@ import { parsePesoToCentavos } from '../../domain/money';
 import { formatCentavos } from '../../domain/services/CartService';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import {
+  OrderDetails,
   OrderSummary,
+  RegisterExpenseItem,
   RegisterSummary,
   SupabaseOrderRepository,
 } from '../../infrastructure/repositories/OrderRepository';
@@ -91,30 +93,46 @@ export function OrdersScreen() {
   const db = useMemo(() => getSupabaseClient(), []);
   const repo = useMemo(() => new SupabaseOrderRepository(db), [db]);
   const mgmtRepo = useMemo(() => new SupabaseManagementRepository(db), [db]);
+
   const canManageOrders = hasPermission('orders.manage');
+  const canEditPettyCash = hasPermission('employees.manage');
   const canProcessPayments = hasPermission('payments.process');
 
   const [dateFilter, setDateFilter] = useState<DateFilter>('today');
   const [customDate, setCustomDate] = useState(getTodayYmd);
   const [sortAsc, setSortAsc] = useState(false);
+
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [register, setRegister] = useState<RegisterSummary | null>(null);
+  const [expenses, setExpenses] = useState<RegisterExpenseItem[]>([]);
   const [pendingOrders, setPendingOrders] = useState<OutboxOrder[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Petty cash modal
+  // Petty cash modal (Owner/Admin only)
   const [pettyOpen, setPettyOpen] = useState(false);
   const [pettyInput, setPettyInput] = useState('');
   const [pettyNote, setPettyNote] = useState('');
   const [pettyError, setPettyError] = useState<string | null>(null);
   const [savingPetty, setSavingPetty] = useState(false);
 
+  // Expense modal
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [expenseAmt, setExpenseAmt] = useState('');
+  const [expenseDesc, setExpenseDesc] = useState('');
+  const [expenseError, setExpenseError] = useState<string | null>(null);
+  const [savingExpense, setSavingExpense] = useState(false);
+
+  // Order details modal
+  const [selectedOrder, setSelectedOrder] = useState<OrderDetails | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
       setOrders([]);
       setPendingOrders([]);
+      setExpenses([]);
       setRegister(null);
       setLoading(false);
       return;
@@ -131,17 +149,19 @@ export function OrdersScreen() {
     const regEnd = win.endIso ?? new Date(Date.now() + 60_000).toISOString();
 
     try {
-      const [list, regSummary, pending] = await Promise.all([
+      const [list, regSummary, expList, pending] = await Promise.all([
         repo.fetchRecentOrders(activeBranch.id, {
           startIso: win.startIso,
           endIso: win.endIso,
           ascending: sortAsc,
         }),
         repo.fetchRegisterSummary(activeBranch.id, regStart, regEnd, win.shiftDate),
+        repo.fetchExpenses(activeBranch.id, win.shiftDate),
         offlineStore.listPendingOrders(activeContext.business.id),
       ]);
       setOrders(list);
       setRegister(regSummary);
+      setExpenses(expList);
       setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
@@ -220,6 +240,50 @@ export function OrdersScreen() {
     }
   };
 
+  const saveExpense = async () => {
+    if (!activeBranch) return;
+    const centavos = parsePesoToCentavos(expenseAmt);
+    if (centavos === null || centavos <= 0) {
+      setExpenseError('Enter a positive expense amount.');
+      return;
+    }
+    if (!expenseDesc.trim()) {
+      setExpenseError('Enter an expense description (e.g. ice, cups, daily rent).');
+      return;
+    }
+    setSavingExpense(true);
+    setExpenseError(null);
+    try {
+      const win = getDayWindow(dateFilter, customDate);
+      if (!win) {
+        setExpenseError('Select a valid date.');
+        setSavingExpense(false);
+        return;
+      }
+      await repo.addExpense(activeBranch.id, win.shiftDate, centavos, expenseDesc.trim());
+      setExpenseOpen(false);
+      setExpenseAmt('');
+      setExpenseDesc('');
+      await loadOrders();
+    } catch (e) {
+      setExpenseError(normalizeError(e).userMessage);
+    } finally {
+      setSavingExpense(false);
+    }
+  };
+
+  const openOrderDetail = async (orderId: string) => {
+    setLoadingDetail(true);
+    try {
+      const details = await repo.fetchOrderDetails(orderId);
+      setSelectedOrder(details);
+    } catch (e) {
+      setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
   const confirmRefund = (order: OrderSummary) => {
     Alert.alert(
       `Refund Receipt #${order.receiptNo}?`,
@@ -231,7 +295,8 @@ export function OrdersScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Manager refund');
+              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Admin refund');
+              setSelectedOrder(null);
               await loadOrders();
             } catch (e) {
               setErrorMsg(normalizeError(e).userMessage);
@@ -251,7 +316,6 @@ export function OrdersScreen() {
         <Button label="Refresh" variant="secondary" onPress={loadOrders} />
       </View>
 
-      {/* Date filter & sort controls */}
       <View style={styles.controlsRow}>
         <View style={styles.chips}>
           {(
@@ -289,49 +353,6 @@ export function OrdersScreen() {
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
 
-      {/* Register & Sales Tally */}
-      {register ? (
-        <Card style={{ marginBottom: theme.spacing.md }}>
-          <View style={styles.row}>
-            <Text style={styles.tallyTitle}>
-              {dateFilter === 'yesterday'
-                ? "Yesterday's"
-                : dateFilter === 'custom'
-                ? `${customDate}`
-                : dateFilter === 'all'
-                ? '30-Day'
-                : "Today's"}{' '}
-              Register Tally
-            </Text>
-            {canProcessPayments && dateFilter !== 'all' ? (
-              <Pressable onPress={openPettyModal}>
-                <Text style={styles.link}>Edit Petty Cash</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <View style={styles.tallyGrid}>
-            <View style={styles.tallyCell}>
-              <Text style={styles.meta}>Total Sales ({register.orderCount})</Text>
-              <Text style={styles.tallyVal}>{formatCentavos(register.totalSales, currency)}</Text>
-            </View>
-            <View style={styles.tallyCell}>
-              <Text style={styles.meta}>Cash Sales</Text>
-              <Text style={styles.tallyVal}>{formatCentavos(register.cashSales, currency)}</Text>
-            </View>
-            <View style={styles.tallyCell}>
-              <Text style={styles.meta}>Petty Cash (Float)</Text>
-              <Text style={styles.tallyVal}>{formatCentavos(register.pettyCash, currency)}</Text>
-            </View>
-            <View style={styles.tallyCell}>
-              <Text style={styles.meta}>Expected Cash in Drawer</Text>
-              <Text style={[styles.tallyVal, { color: theme.colors.success }]}>
-                {formatCentavos(register.expectedCashInRegister, currency)}
-              </Text>
-            </View>
-          </View>
-        </Card>
-      ) : null}
-
       {pendingOrders.length > 0 ? (
         <Card style={{ marginBottom: theme.spacing.md, backgroundColor: theme.colors.warningSoft }}>
           <View style={styles.row}>
@@ -347,43 +368,284 @@ export function OrdersScreen() {
       <FlatList
         data={orders}
         keyExtractor={(o) => o.id}
-        refreshing={loading}
+        refreshing={loading || loadingDetail}
         onRefresh={loadOrders}
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={5}
         removeClippedSubviews
-        contentContainerStyle={{ gap: theme.spacing.md }}
+        contentContainerStyle={{ gap: theme.spacing.md, paddingBottom: 24 }}
+        ListHeaderComponent={
+          register ? (
+            <Card style={{ marginBottom: theme.spacing.xs }}>
+              <View style={styles.row}>
+                <Text style={styles.tallyTitle}>
+                  {dateFilter === 'yesterday'
+                    ? "Yesterday's"
+                    : dateFilter === 'custom'
+                    ? `${customDate}`
+                    : dateFilter === 'all'
+                    ? '30-Day'
+                    : "Today's"}{' '}
+                  Register Tally
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 12 }}>
+                  {canProcessPayments && dateFilter !== 'all' ? (
+                    <Pressable
+                      onPress={() => {
+                        setExpenseAmt('');
+                        setExpenseDesc('');
+                        setExpenseError(null);
+                        setExpenseOpen(true);
+                      }}
+                    >
+                      <Text style={styles.link}>+ Expense</Text>
+                    </Pressable>
+                  ) : null}
+                  {canEditPettyCash && dateFilter !== 'all' ? (
+                    <Pressable onPress={openPettyModal}>
+                      <Text style={styles.link}>Edit Petty Cash</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              <View style={styles.tallyGrid}>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>Total Sales ({register.orderCount})</Text>
+                  <Text style={styles.tallyVal}>{formatCentavos(register.totalSales, currency)}</Text>
+                </View>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>Cash Sales</Text>
+                  <Text style={styles.tallyVal}>{formatCentavos(register.cashSales, currency)}</Text>
+                </View>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>QR Sales (GCash/Maya)</Text>
+                  <Text style={styles.tallyVal}>{formatCentavos(register.qrSales, currency)}</Text>
+                </View>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>Petty Cash (Float)</Text>
+                  <Text style={styles.tallyVal}>{formatCentavos(register.pettyCash, currency)}</Text>
+                </View>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>Shop Expenses</Text>
+                  <Text style={[styles.tallyVal, { color: theme.colors.danger }]}>
+                    -{formatCentavos(register.totalExpenses, currency)}
+                  </Text>
+                </View>
+                <View style={styles.tallyCell}>
+                  <Text style={styles.meta}>Expected Cash in Drawer</Text>
+                  <Text style={[styles.tallyVal, { color: theme.colors.success }]}>
+                    {formatCentavos(register.expectedCashInRegister, currency)}
+                  </Text>
+                </View>
+              </View>
+
+              {expenses.length > 0 ? (
+                <View style={styles.expenseList}>
+                  <Text style={[styles.meta, { fontWeight: '700', marginBottom: 4 }]}>
+                    Expenses ({expenses.length})
+                  </Text>
+                  {expenses.map((ex) => (
+                    <View key={ex.id} style={styles.expenseRow}>
+                      <Text style={styles.meta}>{ex.description}</Text>
+                      <Text style={[styles.meta, { color: theme.colors.danger, fontWeight: '700' }]}>
+                        -{formatCentavos(ex.amount, currency)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </Card>
+          ) : undefined
+        }
         ListEmptyComponent={
           <Text style={styles.empty}>{loading ? 'Loading orders...' : 'No orders for this period.'}</Text>
         }
         renderItem={({ item }) => (
-          <Card>
-            <View style={styles.row}>
-              <Text style={styles.receipt}>Receipt #{item.receiptNo}</Text>
-              <Text style={styles.total}>{formatCentavos(item.total, currency)}</Text>
-            </View>
-            <View style={[styles.row, { marginTop: 6 }]}>
-              <Text style={styles.meta}>
-                {item.paymentMethod.toUpperCase()}
-                {item.verification === 'manual' ? ' (Manual Verified)' : ''} · {item.status}
-              </Text>
-              <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
-            </View>
-            {item.paymentReference ? (
-              <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
-                Ref: {item.paymentReference}
-              </Text>
-            ) : null}
-            {canManageOrders && item.status === 'completed' ? (
-              <View style={{ marginTop: theme.spacing.sm, alignItems: 'flex-end' }}>
-                <Button label="Refund Order" variant="secondary" onPress={() => confirmRefund(item)} />
+          <Pressable onPress={() => void openOrderDetail(item.id)}>
+            <Card>
+              <View style={styles.row}>
+                <Text style={styles.receipt}>Receipt #{item.receiptNo}</Text>
+                <Text style={styles.total}>{formatCentavos(item.total, currency)}</Text>
               </View>
-            ) : null}
-          </Card>
+              <View style={[styles.row, { marginTop: 6 }]}>
+                <Text style={styles.meta}>
+                  {item.paymentMethod.toUpperCase()}
+                  {item.verification === 'manual' ? ' (Manual Verified)' : ''} · {item.status}
+                </Text>
+                <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+              </View>
+              {item.paymentReference ? (
+                <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
+                  Ref: {item.paymentReference}
+                </Text>
+              ) : null}
+              <Text style={[styles.meta, { marginTop: 4, color: theme.colors.accent }]}>
+                Tap for full order details
+              </Text>
+            </Card>
+          </Pressable>
         )}
       />
 
+      {/* Order Details Modal */}
+      <Modal visible={Boolean(selectedOrder)} animationType="slide" transparent>
+        <View style={styles.backdrop}>
+          <Card style={styles.modalCard}>
+            <ScrollView>
+              {selectedOrder ? (
+                <>
+                  <View style={styles.row}>
+                    <Text style={styles.modalTitle}>Receipt #{selectedOrder.receiptNo}</Text>
+                    <Text style={styles.meta}>{selectedOrder.status.toUpperCase()}</Text>
+                  </View>
+                  <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>
+                    {new Date(selectedOrder.createdAt).toLocaleString()}
+                  </Text>
+
+                  {selectedOrder.items.map((it) => (
+                    <View key={it.id} style={styles.detailItem}>
+                      <View style={styles.row}>
+                        <Text style={styles.detailItemName}>
+                          {it.quantity}× {it.productName}
+                        </Text>
+                        <Text style={styles.detailItemName}>
+                          {formatCentavos(it.lineTotal, currency)}
+                        </Text>
+                      </View>
+                      {it.options.length > 0 ? (
+                        <Text style={styles.meta}>
+                          {it.options
+                            .map((o) =>
+                              o.price_delta && o.price_delta > 0
+                                ? `${o.name} (+${formatCentavos(o.price_delta, currency)})`
+                                : o.name
+                            )
+                            .join(', ')}
+                        </Text>
+                      ) : null}
+                      {it.note ? <Text style={styles.meta}>Note: {it.note}</Text> : null}
+                    </View>
+                  ))}
+
+                  {selectedOrder.notes ? (
+                    <Text style={[styles.meta, { marginTop: 8, fontWeight: '600' }]}>
+                      Order Note: {selectedOrder.notes}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.detailTotals}>
+                    <DetailRow label="Subtotal" value={formatCentavos(selectedOrder.subtotal, currency)} />
+                    {selectedOrder.discount > 0 ? (
+                      <DetailRow
+                        label="Discount"
+                        value={`-${formatCentavos(selectedOrder.discount, currency)}`}
+                      />
+                    ) : null}
+                    {selectedOrder.serviceCharge > 0 ? (
+                      <DetailRow
+                        label="Service Charge"
+                        value={formatCentavos(selectedOrder.serviceCharge, currency)}
+                      />
+                    ) : null}
+                    {selectedOrder.tax > 0 ? (
+                      <DetailRow label="VAT" value={formatCentavos(selectedOrder.tax, currency)} />
+                    ) : null}
+                    <DetailRow label="Total" value={formatCentavos(selectedOrder.total, currency)} bold />
+                    <DetailRow
+                      label="Payment Method"
+                      value={`${selectedOrder.paymentMethod.toUpperCase()}${
+                        selectedOrder.verification === 'manual' ? ' (Manual)' : ''
+                      }`}
+                    />
+                    {selectedOrder.paymentReference ? (
+                      <DetailRow label="Reference #" value={selectedOrder.paymentReference} />
+                    ) : null}
+                    <DetailRow label="Tendered" value={formatCentavos(selectedOrder.tendered, currency)} />
+                    {selectedOrder.changeGiven > 0 ? (
+                      <DetailRow label="Change" value={formatCentavos(selectedOrder.changeGiven, currency)} />
+                    ) : null}
+                  </View>
+
+                  <View style={styles.actions}>
+                    <Button
+                      label="Close"
+                      variant="secondary"
+                      onPress={() => setSelectedOrder(null)}
+                      style={{ flex: 1 }}
+                    />
+                    {canManageOrders && selectedOrder.status === 'completed' ? (
+                      <Button
+                        label="Refund"
+                        variant="danger"
+                        onPress={() =>
+                          confirmRefund({
+                            id: selectedOrder.id,
+                            receiptNo: selectedOrder.receiptNo,
+                            status: selectedOrder.status,
+                            total: selectedOrder.total,
+                            createdAt: selectedOrder.createdAt,
+                            paymentMethod: selectedOrder.paymentMethod,
+                            verification: selectedOrder.verification,
+                            paymentReference: selectedOrder.paymentReference,
+                          })
+                        }
+                        style={{ flex: 1 }}
+                      />
+                    ) : null}
+                  </View>
+                </>
+              ) : null}
+            </ScrollView>
+          </Card>
+        </View>
+      </Modal>
+
+      {/* Add Shop Expense Modal */}
+      <Modal visible={expenseOpen} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Card style={styles.modalCard}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>Add Register Expense</Text>
+              {expenseError ? <Banner message={expenseError} tone="danger" /> : null}
+              <TextField
+                label={`Amount (${currency})`}
+                value={expenseAmt}
+                onChangeText={setExpenseAmt}
+                keyboardType="decimal-pad"
+                placeholder="e.g. 250.00"
+              />
+              <TextField
+                label="Description"
+                value={expenseDesc}
+                onChangeText={setExpenseDesc}
+                maxLength={200}
+                placeholder="e.g. Ice, cups, daily rent"
+              />
+              <View style={styles.actions}>
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  onPress={() => setExpenseOpen(false)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label="Save Expense"
+                  onPress={saveExpense}
+                  loading={savingExpense}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </ScrollView>
+          </Card>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Petty Cash Modal (Owner/Admin only) */}
       <Modal visible={pettyOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
@@ -429,6 +691,19 @@ export function OrdersScreen() {
   );
 }
 
+function DetailRow({ label, value, bold = false }: { label: string; value: string; bold?: boolean }) {
+  return (
+    <View style={[styles.row, { paddingVertical: 2 }]}>
+      <Text style={[styles.meta, bold && { fontWeight: '700', color: theme.colors.primary }]}>
+        {label}
+      </Text>
+      <Text style={[styles.meta, bold && { fontWeight: '700', color: theme.colors.primary }]}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
@@ -460,6 +735,14 @@ const styles = StyleSheet.create({
   tallyGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
   tallyCell: { width: '47%', flexGrow: 1 },
   tallyVal: { fontSize: 16, fontWeight: '700', color: theme.colors.primary, marginTop: 2 },
+  expenseList: {
+    marginTop: theme.spacing.md,
+    paddingTop: theme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+    gap: 2,
+  },
+  expenseRow: { flexDirection: 'row', justifyContent: 'space-between' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   receipt: { fontSize: 16, fontWeight: '700', color: theme.colors.primary },
   total: { fontSize: 16, fontWeight: '700', color: theme.colors.accent },
@@ -472,12 +755,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: theme.spacing.lg,
   },
-  modalCard: { width: '100%', maxWidth: 420 },
+  modalCard: { width: '100%', maxWidth: 440, maxHeight: '90%' },
   modalTitle: {
     fontSize: 19,
     fontWeight: '700',
     color: theme.colors.primary,
     marginBottom: theme.spacing.md,
+  },
+  detailItem: {
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.border,
+  },
+  detailItemName: { fontSize: 14, fontWeight: '600', color: theme.colors.textPrimary },
+  detailTotals: {
+    marginTop: theme.spacing.md,
+    paddingTop: theme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
   },
   actions: { flexDirection: 'row', gap: theme.spacing.md, marginTop: theme.spacing.md },
 });

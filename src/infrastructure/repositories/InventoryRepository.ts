@@ -8,6 +8,7 @@ export interface IngredientStock {
   name: string;
   unit: IngredientUnit;
   lowStockThreshold: number;
+  substitutePrice: number | null;
   quantity: number;
 }
 
@@ -28,7 +29,7 @@ export class SupabaseInventoryRepository {
     const [ingRes, stkRes] = await Promise.all([
       this.db
         .from('ingredients')
-        .select('id, name, unit, low_stock_threshold')
+        .select('id, name, unit, low_stock_threshold, substitute_price')
         .eq('business_id', businessId)
         .is('archived_at', null)
         .order('name'),
@@ -51,20 +52,35 @@ export class SupabaseInventoryRepository {
       name: String(i.name),
       unit: i.unit as IngredientUnit,
       lowStockThreshold: Number(i.low_stock_threshold),
+      substitutePrice: i.substitute_price === null ? null : Number(i.substitute_price),
       quantity: qtyMap.get(String(i.id)) ?? 0,
     }));
   }
 
   async createIngredient(
     businessId: string,
-    input: { name: string; unit: IngredientUnit; lowStockThreshold: number }
+    input: { name: string; unit: IngredientUnit; lowStockThreshold: number; substitutePrice?: number | null }
   ): Promise<void> {
     const { error } = await this.db.from('ingredients').insert({
       business_id: businessId,
       name: input.name.trim(),
       unit: input.unit,
       low_stock_threshold: input.lowStockThreshold,
+      substitute_price: input.substitutePrice ?? null,
     });
+    if (error) throw normalizeError(error);
+  }
+
+  async updateIngredientSubstitutePrice(
+    businessId: string,
+    ingredientId: string,
+    substitutePrice: number | null
+  ): Promise<void> {
+    const { error } = await this.db
+      .from('ingredients')
+      .update({ substitute_price: substitutePrice })
+      .eq('id', ingredientId)
+      .eq('business_id', businessId);
     if (error) throw normalizeError(error);
   }
 

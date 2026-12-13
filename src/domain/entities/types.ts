@@ -54,6 +54,17 @@ export interface OptionGroup {
   choices: OptionChoice[];
 }
 
+export interface SubstituteIngredient {
+  id: string;
+  name: string;
+  substitutePrice: Centavos;
+}
+
+export interface RecipeLine {
+  ingredientId: string;
+  quantity: number;
+}
+
 export interface Product {
   id: string;
   categoryId: string | null;

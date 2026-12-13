@@ -1,11 +1,12 @@
 import { Centavos } from '../money';
 import { CartLine, Discount, OrderTotals, PricingConfig, PricingService } from '../pricing';
-import { OptionChoice, Product } from '../entities/types';
+import { OptionChoice, Product, SubstituteIngredient } from '../entities/types';
 
 export interface CartItem {
   key: string;
   product: Product;
   choices: OptionChoice[];
+  substitute?: SubstituteIngredient;
   quantity: number;
   note?: string;
 }
@@ -43,7 +44,13 @@ export class CartService {
     this.discount = discount;
   }
 
-  addItem(product: Product, selectedChoices: OptionChoice[], quantity = 1, note?: string): void {
+  addItem(
+    product: Product,
+    selectedChoices: OptionChoice[],
+    quantity = 1,
+    note?: string,
+    substitute?: SubstituteIngredient
+  ): void {
     if (!Number.isInteger(quantity) || quantity < 1) {
       throw new RangeError('Quantity must be at least 1');
     }
@@ -61,13 +68,21 @@ export class CartService {
 
     const sortedChoices = [...selectedChoices].sort((a, b) => a.id.localeCompare(b.id));
     const trimmedNote = note?.trim() || undefined;
-    const key = `${product.id}:${sortedChoices.map((c) => c.id).join(',')}:${trimmedNote ?? ''}`;
+    const subKey = substitute?.id ?? '';
+    const key = `${product.id}:${sortedChoices.map((c) => c.id).join(',')}:${subKey}:${trimmedNote ?? ''}`;
 
     const existing = this.items.find((i) => i.key === key);
     if (existing) {
       existing.quantity += quantity;
     } else {
-      this.items.push({ key, product, choices: sortedChoices, quantity, note: trimmedNote });
+      this.items.push({
+        key,
+        product,
+        choices: sortedChoices,
+        substitute,
+        quantity,
+        note: trimmedNote,
+      });
     }
   }
 
@@ -90,7 +105,12 @@ export class CartService {
     const lines: CartLine[] = this.items.map((item) => ({
       productName: item.product.name,
       basePrice: item.product.price,
-      options: item.choices.map((c) => ({ name: c.name, priceDelta: c.priceDelta })),
+      options: [
+        ...item.choices.map((c) => ({ name: c.name, priceDelta: c.priceDelta })),
+        ...(item.substitute
+          ? [{ name: `Sub ${item.substitute.name}`, priceDelta: item.substitute.substitutePrice }]
+          : []),
+      ],
       quantity: item.quantity,
     }));
     return this.pricing.totals(lines, this.discount);

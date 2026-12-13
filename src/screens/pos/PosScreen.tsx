@@ -22,6 +22,7 @@ import {
   OrderReceipt,
   PaymentMethod,
   Product,
+  SubstituteIngredient,
 } from '../../domain/entities/types';
 import { CashPayment } from '../../domain/pricing';
 import { CartService, formatCentavos } from '../../domain/services/CartService';
@@ -51,6 +52,7 @@ export function PosScreen() {
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [substitutes, setSubstitutes] = useState<SubstituteIngredient[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -73,12 +75,15 @@ export function PosScreen() {
     ]
   );
   const [cartTick, setCartTick] = useState(0);
-  const [discountBps, setDiscountBps] = useState(0);
+  const [discountInput, setDiscountInput] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
 
   // Modals
   const [customizing, setCustomizing] = useState<Product | null>(null);
   const [chosenIds, setChosenIds] = useState<Set<string>>(new Set());
+  const [selectedSub, setSelectedSub] = useState<SubstituteIngredient | undefined>(undefined);
+  const [iceLevel, setIceLevel] = useState<'Normal Ice' | 'Less Ice'>('Normal Ice');
+  const [sweetLevel, setSweetLevel] = useState<'Normal Sweet' | 'Less Sweet'>('Normal Sweet');
   const [itemQty, setItemQty] = useState(1);
   const [itemNote, setItemNote] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
@@ -147,6 +152,7 @@ export function PosScreen() {
       if (cached) {
         setCategories(cached.snapshot.categories);
         setProducts(cached.snapshot.products);
+        setSubstitutes(cached.snapshot.substitutes ?? []);
         setLoading(false);
         hasCached = true;
       }
@@ -159,6 +165,7 @@ export function PosScreen() {
       const snap = await catalogRepo.fetchCatalog(activeContext.business.id);
       setCategories(snap.categories);
       setProducts(snap.products);
+      setSubstitutes(snap.substitutes);
       await offlineStore.saveCatalog(activeContext.business.id, snap);
     } catch (e) {
       const norm = normalizeError(e);
@@ -180,7 +187,7 @@ export function PosScreen() {
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {
     cart.clear();
-    setDiscountBps(0);
+    setDiscountInput('');
     setOrderNotes('');
     setIdempotencyKey(null);
     setCustomizing(null);
@@ -239,6 +246,9 @@ export function PosScreen() {
       }
     }
     setChosenIds(defaults);
+    setSelectedSub(undefined);
+    setIceLevel('Normal Ice');
+    setSweetLevel('Normal Sweet');
     setItemQty(1);
     setItemNote('');
     setCustomError(null);
@@ -247,7 +257,7 @@ export function PosScreen() {
 
   const handleProductPress = (product: Product) => {
     if (!product.isAvailable) return;
-    if (product.optionGroups.length === 0) {
+    if (product.optionGroups.length === 0 && substitutes.length === 0) {
       cart.addItem(product, [], 1);
       bumpCart();
       return;
@@ -269,6 +279,13 @@ export function PosScreen() {
     setChosenIds(next);
   };
 
+  const isIcedSelected = useMemo(() => {
+    if (!customizing) return false;
+    const serving = customizing.optionGroups.find((g) => g.name === 'Serving');
+    if (!serving) return false;
+    return serving.choices.some((c) => chosenIds.has(c.id) && c.name.toLowerCase() === 'iced');
+  }, [customizing, chosenIds]);
+
   const confirmCustomItem = () => {
     if (!customizing) return;
     const selected: OptionChoice[] = [];
@@ -277,8 +294,12 @@ export function PosScreen() {
         if (chosenIds.has(c.id)) selected.push(c);
       }
     }
+    const noteParts: string[] = [];
+    if (isIcedSelected && iceLevel === 'Less Ice') noteParts.push('Less Ice');
+    if (sweetLevel === 'Less Sweet') noteParts.push('Less Sweet');
+    if (itemNote.trim()) noteParts.push(itemNote.trim());
     try {
-      cart.addItem(customizing, selected, itemQty, itemNote);
+      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), selectedSub);
       bumpCart();
       setCustomizing(null);
     } catch (e) {
@@ -286,9 +307,15 @@ export function PosScreen() {
     }
   };
 
-  const applyDiscount = (bps: number) => {
-    setDiscountBps(bps);
-    cart.setDiscount(bps > 0 ? { kind: 'percent', basisPoints: bps } : undefined);
+  const discountCentavos = useMemo(() => {
+    if (!discountInput.trim()) return 0;
+    return parsePesoToCentavos(discountInput) ?? 0;
+  }, [discountInput]);
+
+  const handleDiscountChange = (raw: string) => {
+    setDiscountInput(raw);
+    const parsed = raw.trim() ? parsePesoToCentavos(raw) : 0;
+    cart.setDiscount(parsed && parsed > 0 ? { kind: 'fixed', amount: parsed } : undefined);
     bumpCart();
   };
 
@@ -337,6 +364,7 @@ export function PosScreen() {
       items: cart.getItems().map((i) => ({
         productId: i.product.id,
         choiceIds: i.choices.map((c) => c.id),
+        ...(i.substitute ? { substituteIngredientId: i.substitute.id } : {}),
         quantity: i.quantity,
         note: i.note,
       })),
@@ -344,7 +372,7 @@ export function PosScreen() {
         payMethod === 'cash'
           ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
           : { method: payMethod, reference: refInput.trim() },
-      discountBasisPoints: discountBps,
+      discountAmount: discountCentavos,
       notes: orderNotes.trim() || undefined,
     };
 
@@ -352,7 +380,7 @@ export function PosScreen() {
       const res = await orderRepo.createOrder(orderInput);
 
       cart.clear();
-      setDiscountBps(0);
+      setDiscountInput('');
       setOrderNotes('');
       setIdempotencyKey(null);
       setCartTick((t) => t + 1);
@@ -365,7 +393,7 @@ export function PosScreen() {
           await offlineStore.enqueueCashOrder(activeContext.business.id, orderInput, totals.total);
           const changeDue = computedChange ?? 0;
           cart.clear();
-          setDiscountBps(0);
+          setDiscountInput('');
           setOrderNotes('');
           setIdempotencyKey(null);
           setCartTick((t) => t + 1);
@@ -393,7 +421,7 @@ export function PosScreen() {
           <Pressable
             onPress={() => {
               cart.clear();
-              setDiscountBps(0);
+              setDiscountInput('');
               setOrderNotes('');
               bumpCart();
             }}
@@ -411,9 +439,12 @@ export function PosScreen() {
             <View key={item.key} style={styles.cartRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.cartItemName}>{item.product.name}</Text>
-                {item.choices.length > 0 ? (
+                {item.choices.length > 0 || item.substitute ? (
                   <Text style={styles.cartItemMeta}>
-                    {item.choices.map((c) => c.name).join(', ')}
+                    {[
+                      ...item.choices.map((c) => c.name),
+                      ...(item.substitute ? [`Sub ${item.substitute.name}`] : []),
+                    ].join(', ')}
                   </Text>
                 ) : null}
                 {item.note ? <Text style={styles.cartItemMeta}>Note: {item.note}</Text> : null}
@@ -445,19 +476,14 @@ export function PosScreen() {
       </ScrollView>
 
       {hasPermission('discounts.apply') && cart.itemCount() > 0 ? (
-        <View style={styles.discountRow}>
-          {[0, 1000, 2000].map((bps) => (
-            <Pressable
-              key={bps}
-              onPress={() => applyDiscount(bps)}
-              style={[styles.chip, discountBps === bps && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, discountBps === bps && styles.chipTextActive]}>
-                {bps === 0 ? 'No Disc' : `${bps / 100}% Off`}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <TextInput
+          value={discountInput}
+          onChangeText={handleDiscountChange}
+          keyboardType="decimal-pad"
+          placeholder={`Discount (${currency}, e.g. 25.00)...`}
+          placeholderTextColor={theme.colors.textSecondary}
+          style={[styles.searchInput, { marginTop: theme.spacing.sm, marginBottom: 0 }]}
+        />
       ) : null}
 
       {cart.itemCount() > 0 ? (
@@ -660,6 +686,72 @@ export function PosScreen() {
                   </View>
                 </View>
               ))}
+              {isIcedSelected ? (
+                <View style={{ marginBottom: theme.spacing.md }}>
+                  <Text style={styles.groupTitle}>Ice Level</Text>
+                  <View style={styles.choiceWrap}>
+                    {(['Normal Ice', 'Less Ice'] as const).map((lvl) => (
+                      <Pressable
+                        key={lvl}
+                        onPress={() => setIceLevel(lvl)}
+                        style={[styles.chip, iceLevel === lvl && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, iceLevel === lvl && styles.chipTextActive]}>
+                          {lvl}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              <View style={{ marginBottom: theme.spacing.md }}>
+                <Text style={styles.groupTitle}>Sweetness</Text>
+                <View style={styles.choiceWrap}>
+                  {(['Normal Sweet', 'Less Sweet'] as const).map((lvl) => (
+                    <Pressable
+                      key={lvl}
+                      onPress={() => setSweetLevel(lvl)}
+                      style={[styles.chip, sweetLevel === lvl && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, sweetLevel === lvl && styles.chipTextActive]}>
+                        {lvl}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              {substitutes.length > 0 ? (
+                <View style={{ marginBottom: theme.spacing.md }}>
+                  <Text style={styles.groupTitle}>Milk / Substitute</Text>
+                  <View style={styles.choiceWrap}>
+                    <Pressable
+                      onPress={() => setSelectedSub(undefined)}
+                      style={[styles.chip, !selectedSub && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, !selectedSub && styles.chipTextActive]}>
+                        Regular
+                      </Text>
+                    </Pressable>
+                    {substitutes.map((s) => {
+                      const active = selectedSub?.id === s.id;
+                      return (
+                        <Pressable
+                          key={s.id}
+                          onPress={() => setSelectedSub(s)}
+                          style={[styles.chip, active && styles.chipActive]}
+                        >
+                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            Sub {s.name} (+{formatCentavos(s.substitutePrice, currency)})
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
               <TextField
                 label="Item Note (optional)"
                 value={itemNote}

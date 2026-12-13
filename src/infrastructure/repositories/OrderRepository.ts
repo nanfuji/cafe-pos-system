@@ -6,6 +6,7 @@ import { OrderReceipt, PaymentMethod } from '../../domain/entities/types';
 export interface CreateOrderItemPayload {
   productId: string;
   choiceIds: string[];
+  substituteIngredientId?: string;
   quantity: number;
   note?: string;
 }
@@ -18,6 +19,7 @@ export interface CreateOrderInput {
     | { method: 'cash'; tendered: Centavos }
     | { method: Exclude<PaymentMethod, 'cash'>; reference: string };
   discountBasisPoints?: number;
+  discountAmount?: Centavos;
   notes?: string;
 }
 
@@ -32,11 +34,49 @@ export interface OrderSummary {
   paymentReference: string | null;
 }
 
+export interface OrderDetailItem {
+  id: string;
+  productName: string;
+  unitPrice: Centavos;
+  quantity: number;
+  options: Array<{ group?: string; name: string; price_delta?: number }>;
+  note: string | null;
+  lineTotal: Centavos;
+}
+
+export interface OrderDetails {
+  id: string;
+  receiptNo: number;
+  status: string;
+  subtotal: Centavos;
+  discount: Centavos;
+  serviceCharge: Centavos;
+  tax: Centavos;
+  total: Centavos;
+  notes: string | null;
+  createdAt: string;
+  paymentMethod: string;
+  verification: string;
+  paymentReference: string | null;
+  tendered: Centavos;
+  changeGiven: Centavos;
+  items: OrderDetailItem[];
+}
+
+export interface RegisterExpenseItem {
+  id: string;
+  amount: Centavos;
+  description: string;
+  createdAt: string;
+}
+
 export interface RegisterSummary {
   totalSales: Centavos;
   cashSales: Centavos;
+  qrSales: Centavos;
   orderCount: number;
   pettyCash: Centavos;
+  totalExpenses: Centavos;
   expectedCashInRegister: Centavos;
 }
 
@@ -70,11 +110,13 @@ export class SupabaseOrderRepository implements IOrderRepository {
         product_id: i.productId,
         choice_ids: i.choiceIds,
         quantity: i.quantity,
+        ...(i.substituteIngredientId ? { substitute_ingredient_id: i.substituteIngredientId } : {}),
         ...(i.note ? { note: i.note } : {}),
       })),
       p_payment: input.payment,
       p_discount_bps: input.discountBasisPoints ?? 0,
       p_notes: input.notes ?? null,
+      p_discount_amount: input.discountAmount ?? 0,
     });
 
     if (error) throw normalizeError(error);
@@ -127,6 +169,67 @@ export class SupabaseOrderRepository implements IOrderRepository {
     });
   }
 
+  async fetchOrderDetails(orderId: string): Promise<OrderDetails> {
+    const { data, error } = await this.db
+      .from('orders')
+      .select(`
+        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at,
+        order_items ( id, product_name, unit_price, quantity, options, note, line_total ),
+        payments ( method, verification, reference, tendered, change_given )
+      `)
+      .eq('id', orderId)
+      .single();
+
+    if (error) throw normalizeError(error);
+
+    const payments =
+      (data.payments as Array<{
+        method: string;
+        verification: string;
+        reference: string | null;
+        tendered: number;
+        change_given: number;
+      }>) ?? [];
+    const p = payments[0];
+    const rawItems =
+      (data.order_items as Array<{
+        id: string;
+        product_name: string;
+        unit_price: number;
+        quantity: number;
+        options: Array<{ group?: string; name: string; price_delta?: number }>;
+        note: string | null;
+        line_total: number;
+      }>) ?? [];
+
+    return {
+      id: String(data.id),
+      receiptNo: Number(data.receipt_no),
+      status: String(data.status),
+      subtotal: Number(data.subtotal),
+      discount: Number(data.discount),
+      serviceCharge: Number(data.service_charge),
+      tax: Number(data.tax),
+      total: Number(data.total),
+      notes: (data.notes as string | null) ?? null,
+      createdAt: String(data.created_at),
+      paymentMethod: p?.method ?? 'unknown',
+      verification: p?.verification ?? 'unknown',
+      paymentReference: p?.reference ?? null,
+      tendered: Number(p?.tendered ?? data.total),
+      changeGiven: Number(p?.change_given ?? 0),
+      items: rawItems.map((it) => ({
+        id: String(it.id),
+        productName: String(it.product_name),
+        unitPrice: Number(it.unit_price),
+        quantity: Number(it.quantity),
+        options: it.options ?? [],
+        note: it.note ?? null,
+        lineTotal: Number(it.line_total),
+      })),
+    };
+  }
+
   async fetchRegisterSummary(
     branchId: string,
     startIso: string,
@@ -144,10 +247,43 @@ export class SupabaseOrderRepository implements IOrderRepository {
     return {
       totalSales: Number(row.total_sales ?? 0),
       cashSales: Number(row.cash_sales ?? 0),
+      qrSales: Number(row.qr_sales ?? 0),
       orderCount: Number(row.order_count ?? 0),
       pettyCash: Number(row.petty_cash ?? 0),
+      totalExpenses: Number(row.total_expenses ?? 0),
       expectedCashInRegister: Number(row.expected_cash_in_register ?? 0),
     };
+  }
+
+  async fetchExpenses(branchId: string, shiftDate: string): Promise<RegisterExpenseItem[]> {
+    const { data, error } = await this.db
+      .from('register_expenses')
+      .select('id, amount, description, created_at')
+      .eq('branch_id', branchId)
+      .eq('shift_date', shiftDate)
+      .order('created_at', { ascending: false });
+    if (error) throw normalizeError(error);
+    return (data ?? []).map((e) => ({
+      id: String(e.id),
+      amount: Number(e.amount),
+      description: String(e.description),
+      createdAt: String(e.created_at),
+    }));
+  }
+
+  async addExpense(
+    branchId: string,
+    shiftDate: string,
+    amount: Centavos,
+    description: string
+  ): Promise<void> {
+    const { error } = await this.db.rpc('add_register_expense', {
+      p_branch: branchId,
+      p_shift_date: shiftDate,
+      p_amount: amount,
+      p_description: description.trim(),
+    });
+    if (error) throw normalizeError(error);
   }
 
   async setPettyCash(

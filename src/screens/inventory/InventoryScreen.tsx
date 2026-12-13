@@ -14,6 +14,8 @@ import {
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
+import { parsePesoToCentavos } from '../../domain/money';
+import { formatCentavos } from '../../domain/services/CartService';
 import {
   classifyStock,
   normalizeAdjustmentDelta,
@@ -67,8 +69,9 @@ function getMovWindow(
 }
 
 export function InventoryScreen() {
-  const { activeContext, activeBranch } = useAuth();
+  const { activeContext, activeBranch, hasPermission } = useAuth();
   const repo = useMemo(() => new SupabaseInventoryRepository(getSupabaseClient()), []);
+  const canManageInventory = hasPermission('inventory.manage');
 
   const [tab, setTab] = useState<'stock' | 'history'>('stock');
   const [movFilter, setMovFilter] = useState<MovDateFilter>('today');
@@ -85,8 +88,13 @@ export function InventoryScreen() {
   const [ingName, setIngName] = useState('');
   const [ingUnit, setIngUnit] = useState<IngredientUnit>('g');
   const [ingThreshold, setIngThreshold] = useState('10');
+  const [ingSubPrice, setIngSubPrice] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Edit substitute price modal
+  const [subEditing, setSubEditing] = useState<IngredientStock | null>(null);
+  const [subPriceInput, setSubPriceInput] = useState('');
 
   // Stock adjustment modal
   const [adjusting, setAdjusting] = useState<IngredientStock | null>(null);
@@ -143,15 +151,48 @@ export function InventoryScreen() {
       setFormError('Low-stock threshold must be 0 or greater.');
       return;
     }
+    let subCentavos: number | null = null;
+    if (ingSubPrice.trim()) {
+      subCentavos = parsePesoToCentavos(ingSubPrice);
+      if (subCentavos === null) {
+        setFormError('Enter a valid substitute upcharge or leave blank.');
+        return;
+      }
+    }
     setBusy(true);
     try {
       await repo.createIngredient(activeContext.business.id, {
         name: ingName.trim(),
         unit: ingUnit,
         lowStockThreshold: threshold,
+        substitutePrice: subCentavos,
       });
       setAddOpen(false);
       setIngName('');
+      setIngSubPrice('');
+      await load();
+    } catch (e) {
+      setFormError(normalizeError(e).userMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveSubPrice = async () => {
+    if (!activeContext || !subEditing) return;
+    setFormError(null);
+    let subCentavos: number | null = null;
+    if (subPriceInput.trim()) {
+      subCentavos = parsePesoToCentavos(subPriceInput);
+      if (subCentavos === null) {
+        setFormError('Enter a valid non-negative price or leave blank to disable substitute.');
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      await repo.updateIngredientSubstitutePrice(activeContext.business.id, subEditing.id, subCentavos);
+      setSubEditing(null);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -221,7 +262,9 @@ export function InventoryScreen() {
         <Text style={styles.title}>Inventory</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Button label="Refresh" variant="secondary" onPress={load} />
-          <Button label="+ Ingredient" onPress={() => { setFormError(null); setAddOpen(true); }} />
+          {canManageInventory ? (
+            <Button label="+ Ingredient" onPress={() => { setFormError(null); setAddOpen(true); }} />
+          ) : null}
         </View>
       </View>
 
@@ -313,26 +356,44 @@ export function InventoryScreen() {
                       ]}
                     >
                       {item.quantity} {item.unit} · {status.toUpperCase()}
+                      {item.substitutePrice !== null
+                        ? ` · Sub +${formatCentavos(item.substitutePrice, activeContext?.business.currency ?? 'PHP')}`
+                        : ''}
                     </Text>
                   </View>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <Button
-                      label="Adjust"
-                      variant="secondary"
-                      onPress={() => {
-                        setAdjusting(item);
-                        setReason('restock');
-                        setDeltaInput('');
-                        setNoteInput('');
-                        setFormError(null);
-                      }}
-                    />
-                    <Button
-                      label="Delete"
-                      variant="secondary"
-                      onPress={() => confirmDeleteIngredient(item)}
-                    />
-                  </View>
+                  {canManageInventory ? (
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      <Button
+                        label="Adjust"
+                        variant="secondary"
+                        onPress={() => {
+                          setAdjusting(item);
+                          setReason('restock');
+                          setDeltaInput('');
+                          setNoteInput('');
+                          setFormError(null);
+                        }}
+                      />
+                      <Button
+                        label="Sub ₱"
+                        variant="secondary"
+                        onPress={() => {
+                          setSubEditing(item);
+                          setSubPriceInput(
+                            item.substitutePrice !== null
+                              ? (item.substitutePrice / 100).toFixed(2)
+                              : ''
+                          );
+                          setFormError(null);
+                        }}
+                      />
+                      <Button
+                        label="Delete"
+                        variant="secondary"
+                        onPress={() => confirmDeleteIngredient(item)}
+                      />
+                    </View>
+                  ) : null}
                 </View>
               </Card>
             );
@@ -415,6 +476,13 @@ export function InventoryScreen() {
                 onChangeText={setIngThreshold}
                 keyboardType="decimal-pad"
               />
+              <TextField
+                label="POS Substitute Upcharge (optional, e.g. 50.00 for Oat Milk)"
+                value={ingSubPrice}
+                onChangeText={setIngSubPrice}
+                keyboardType="decimal-pad"
+                placeholder="Leave blank if not a substitute"
+              />
               <View style={styles.actions}>
                 <Button
                   label="Cancel"
@@ -428,6 +496,37 @@ export function InventoryScreen() {
                   loading={busy}
                   style={{ flex: 1 }}
                 />
+              </View>
+            </ScrollView>
+          </Card>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Edit Substitute Price Modal */}
+      <Modal visible={Boolean(subEditing)} animationType="slide" transparent>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Card style={styles.modalCard}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>Substitute Price · {subEditing?.name}</Text>
+              {formError ? <Banner message={formError} tone="danger" /> : null}
+              <TextField
+                label="Upcharge in POS (leave blank to disable)"
+                value={subPriceInput}
+                onChangeText={setSubPriceInput}
+                keyboardType="decimal-pad"
+                placeholder="e.g. 50.00"
+              />
+              <View style={styles.actions}>
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  onPress={() => setSubEditing(null)}
+                  style={{ flex: 1 }}
+                />
+                <Button label="Save" onPress={handleSaveSubPrice} loading={busy} style={{ flex: 1 }} />
               </View>
             </ScrollView>
           </Card>

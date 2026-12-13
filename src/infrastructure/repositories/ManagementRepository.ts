@@ -6,6 +6,11 @@ export interface DashboardSummary {
   totalSales: Centavos;
   orderCount: number;
   avgOrderValue: Centavos;
+  totalCost: Centavos;
+  grossProfit: Centavos;
+  totalRefunds: Centavos;
+  cashSales: Centavos;
+  qrSales: Centavos;
   lowStockCount: number;
   paymentBreakdown: Array<{
     method: string;
@@ -62,6 +67,11 @@ export class SupabaseManagementRepository {
       totalSales: Number(row.total_sales ?? 0),
       orderCount: Number(row.order_count ?? 0),
       avgOrderValue: Number(row.avg_order_value ?? 0),
+      totalCost: Number(row.total_cost ?? 0),
+      grossProfit: Number(row.gross_profit ?? 0),
+      totalRefunds: Number(row.total_refunds ?? 0),
+      cashSales: Number(row.cash_sales ?? 0),
+      qrSales: Number(row.qr_sales ?? 0),
       lowStockCount: Number(row.low_stock_count ?? 0),
       paymentBreakdown: payments.map((p) => ({
         method: String(p.method),

@@ -64,6 +64,13 @@ describe('CartService', () => {
     expect(cart.getItems()).toHaveLength(0);
   });
 
+  it('adds substitute ingredient upcharge to cart totals', () => {
+    const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    const reg = latte.optionGroups[0]!.choices[0]!;
+    cart.addItem(latte, [reg], 1, 'Less Ice', { id: 'ing-oat', name: 'Oat Milk', substitutePrice: 5000 });
+    expect(cart.totals().total).toBe(17000);
+  });
+
   it('formats PHP centavos cleanly', () => {
     expect(formatCentavos(34000)).toBe('₱340.00');
   });

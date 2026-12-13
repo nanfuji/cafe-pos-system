@@ -14,9 +14,13 @@ import {
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { parsePesoToCentavos } from '../../domain/money';
-import { Category, Product } from '../../domain/entities/types';
+import { Category, Product, RecipeLine } from '../../domain/entities/types';
 import { formatCentavos } from '../../domain/services/CartService';
 import { SupabaseCatalogRepository } from '../../infrastructure/repositories/CatalogRepository';
+import {
+  IngredientStock,
+  SupabaseInventoryRepository,
+} from '../../infrastructure/repositories/InventoryRepository';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -24,12 +28,15 @@ import { theme } from '../../theme/tokens';
 const NEW_CAT_SENTINEL = '__new__';
 
 export function ProductsScreen() {
-  const { activeContext, hasPermission } = useAuth();
-  const repo = useMemo(() => new SupabaseCatalogRepository(getSupabaseClient()), []);
+  const { activeContext, activeBranch, hasPermission } = useAuth();
+  const db = useMemo(() => getSupabaseClient(), []);
+  const repo = useMemo(() => new SupabaseCatalogRepository(db), [db]);
+  const invRepo = useMemo(() => new SupabaseInventoryRepository(db), [db]);
   const canManage = hasPermission('products.manage');
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [ingredients, setIngredients] = useState<IngredientStock[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -37,10 +44,11 @@ export function ProductsScreen() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [name, setName] = useState('');
   const [priceInput, setPriceInput] = useState('');
+  const [costInput, setCostInput] = useState('0.00');
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [hasHotIced, setHasHotIced] = useState(false);
-  const [addons, setAddons] = useState<Array<{ name: string; priceInput: string }>>([]);
+  const [recipeRows, setRecipeRows] = useState<Array<{ ingredientId: string; qtyInput: string }>>([]);
   const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -50,15 +58,21 @@ export function ProductsScreen() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const snap = await repo.fetchCatalog(activeContext.business.id);
+      const [snap, ingList] = await Promise.all([
+        repo.fetchCatalog(activeContext.business.id),
+        activeBranch
+          ? invRepo.fetchIngredientsWithStock(activeContext.business.id, activeBranch.id)
+          : Promise.resolve([]),
+      ]);
       setCategories(snap.categories);
       setProducts(snap.products);
+      setIngredients(ingList);
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
       setLoading(false);
     }
-  }, [activeContext, repo]);
+  }, [activeContext, activeBranch, repo, invRepo]);
 
   useEffect(() => {
     void load();
@@ -68,39 +82,52 @@ export function ProductsScreen() {
     setEditingProduct(null);
     setName('');
     setPriceInput('');
+    setCostInput('0.00');
     setSelectedCatId(categories[0]?.id ?? NEW_CAT_SENTINEL);
     setNewCategoryName('');
     setHasHotIced(false);
-    setAddons([]);
+    setRecipeRows([]);
     setIsAvailable(true);
     setFormError(null);
     setModalOpen(true);
   };
 
-  const openEditModal = (product: Product) => {
+  const openEditModal = async (product: Product) => {
+    if (!activeContext) return;
     setEditingProduct(product);
     setName(product.name);
     setPriceInput((product.price / 100).toFixed(2));
+    setCostInput('0.00');
     setSelectedCatId(product.categoryId ?? categories[0]?.id ?? NEW_CAT_SENTINEL);
     setNewCategoryName('');
     const servingGrp = product.optionGroups.find((g) => g.name === 'Serving');
-    const addonGrp = product.optionGroups.find((g) => g.name === 'Add-ons');
     setHasHotIced(Boolean(servingGrp));
-    setAddons(
-      (addonGrp?.choices ?? []).map((c) => ({
-        name: c.name,
-        priceInput: (c.priceDelta / 100).toFixed(2),
-      }))
-    );
+    setRecipeRows([]);
     setIsAvailable(product.isAvailable);
     setFormError(null);
     setModalOpen(true);
+
+    try {
+      const details = await repo.fetchProductAdminDetails(activeContext.business.id, product.id);
+      setCostInput((details.cost / 100).toFixed(2));
+      setRecipeRows(
+        details.recipe.map((r) => ({ ingredientId: r.ingredientId, qtyInput: String(r.quantity) }))
+      );
+    } catch {
+      // Keep defaults if offline
+    }
+  };
+
+  const addRecipeIngredient = (ingId: string) => {
+    if (recipeRows.some((r) => r.ingredientId === ingId)) return;
+    setRecipeRows((prev) => [...prev, { ingredientId: ingId, qtyInput: '1' }]);
   };
 
   const handleSave = async () => {
     if (!activeContext) return;
     setFormError(null);
     const priceCentavos = parsePesoToCentavos(priceInput);
+    const costCentavos = parsePesoToCentavos(costInput.trim() || '0');
     if (!name.trim()) {
       setFormError('Product name is required.');
       return;
@@ -108,6 +135,20 @@ export function ProductsScreen() {
     if (priceCentavos === null) {
       setFormError('Enter a valid non-negative price (up to 2 decimals).');
       return;
+    }
+    if (costCentavos === null) {
+      setFormError('Enter a valid non-negative cost to make.');
+      return;
+    }
+
+    const parsedRecipe: RecipeLine[] = [];
+    for (const row of recipeRows) {
+      const q = Number.parseFloat(row.qtyInput);
+      if (!Number.isFinite(q) || q <= 0) {
+        setFormError('Every ingredient quantity must be greater than 0.');
+        return;
+      }
+      parsedRecipe.push({ ingredientId: row.ingredientId, quantity: q });
     }
 
     setBusy(true);
@@ -137,30 +178,16 @@ export function ProductsScreen() {
         return;
       }
 
-      const parsedAddons: Array<{ name: string; priceDelta: number }> = [];
-      for (const a of addons) {
-        if (!a.name.trim()) {
-          setFormError('Every extra/add-on needs a name.');
-          setBusy(false);
-          return;
-        }
-        const delta = parsePesoToCentavos(a.priceInput || '0');
-        if (delta === null) {
-          setFormError(`Invalid price for extra "${a.name}".`);
-          setBusy(false);
-          return;
-        }
-        parsedAddons.push({ name: a.name.trim(), priceDelta: delta });
-      }
-
       await repo.saveProductWithOptions(activeContext.business.id, {
         productId: editingProduct?.id,
         categoryId: resolvedCatId,
         name: name.trim(),
         price: priceCentavos,
+        cost: costCentavos,
         isAvailable,
         hasHotIced,
-        addons: parsedAddons,
+        addons: [],
+        recipe: parsedRecipe,
       });
       setModalOpen(false);
       await load();
@@ -186,6 +213,12 @@ export function ProductsScreen() {
     for (const c of categories) m.set(c.id, c.name);
     return m;
   }, [categories]);
+
+  const ingredientById = useMemo(() => {
+    const m = new Map<string, IngredientStock>();
+    for (const i of ingredients) m.set(i.id, i);
+    return m;
+  }, [ingredients]);
 
   const currency = activeContext?.business.currency ?? 'PHP';
 
@@ -227,16 +260,8 @@ export function ProductsScreen() {
               </View>
               {canManage ? (
                 <View style={styles.btnGroup}>
-                  <Button
-                    label="Edit"
-                    variant="secondary"
-                    onPress={() => openEditModal(item)}
-                  />
-                  <Button
-                    label="Archive"
-                    variant="secondary"
-                    onPress={() => handleArchive(item)}
-                  />
+                  <Button label="Edit" variant="secondary" onPress={() => void openEditModal(item)} />
+                  <Button label="Archive" variant="secondary" onPress={() => handleArchive(item)} />
                 </View>
               ) : null}
             </View>
@@ -262,15 +287,27 @@ export function ProductsScreen() {
                 onChangeText={setName}
                 placeholder="e.g. Iced Spanish Latte"
               />
-              <TextField
-                label={`Price (${currency})`}
-                value={priceInput}
-                onChangeText={setPriceInput}
-                placeholder="e.g. 120.00"
-                keyboardType="decimal-pad"
-              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <TextField
+                    label={`Selling Price (${currency})`}
+                    value={priceInput}
+                    onChangeText={setPriceInput}
+                    placeholder="120.00"
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <TextField
+                    label={`Cost to Make (${currency})`}
+                    value={costInput}
+                    onChangeText={setCostInput}
+                    placeholder="45.00"
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
 
-              {/* Category selector presented AHEAD of new-category text input */}
               <Text style={styles.fieldLabel}>Category</Text>
               <View style={styles.catGrid}>
                 {categories.map((c) => {
@@ -315,6 +352,66 @@ export function ProductsScreen() {
                 <Text style={styles.switchLabel}>Hot / Iced Sub-Category</Text>
                 <Switch value={hasHotIced} onValueChange={setHasHotIced} />
               </View>
+
+              {/* Drink Composition / Recipe Ingredients */}
+              <Text style={styles.fieldLabel}>Drink Composition (Deducted from Inventory)</Text>
+              {ingredients.length === 0 ? (
+                <Text style={[styles.prodMeta, { marginBottom: theme.spacing.md }]}>
+                  Add ingredients in the Inventory tab first to link a recipe.
+                </Text>
+              ) : (
+                <View style={styles.catGrid}>
+                  {ingredients.map((ing) => {
+                    const added = recipeRows.some((r) => r.ingredientId === ing.id);
+                    return (
+                      <Pressable
+                        key={ing.id}
+                        onPress={() => addRecipeIngredient(ing.id)}
+                        style={[styles.chip, added && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, added && styles.chipTextActive]}>
+                          + {ing.name} ({ing.unit})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+
+              {recipeRows.map((row) => {
+                const ing = ingredientById.get(row.ingredientId);
+                return (
+                  <View
+                    key={row.ingredientId}
+                    style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginBottom: 6 }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <TextField
+                        label={`${ing?.name ?? 'Ingredient'} (${ing?.unit ?? ''})`}
+                        value={row.qtyInput}
+                        onChangeText={(txt) =>
+                          setRecipeRows((prev) =>
+                            prev.map((r) =>
+                              r.ingredientId === row.ingredientId ? { ...r, qtyInput: txt } : r
+                            )
+                          )
+                        }
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                    <Button
+                      label="×"
+                      variant="secondary"
+                      onPress={() =>
+                        setRecipeRows((prev) =>
+                          prev.filter((r) => r.ingredientId !== row.ingredientId)
+                        )
+                      }
+                      style={{ marginBottom: theme.spacing.md }}
+                    />
+                  </View>
+                );
+              })}
 
               {editingProduct ? (
                 <View style={styles.switchRow}>
@@ -361,7 +458,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: theme.spacing.lg,
   },
-  modalCard: { width: '100%', maxWidth: 440, maxHeight: '90%' },
+  modalCard: { width: '100%', maxWidth: 460, maxHeight: '92%' },
   modalTitle: {
     fontSize: 19,
     fontWeight: '700',
