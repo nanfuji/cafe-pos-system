@@ -779,7 +779,7 @@ export function PosScreen() {
 
               {addons.length > 0 ? (
                 <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Extras / Add-ons (Deducts Inventory)</Text>
+                  <Text style={styles.groupTitle}>Extras / Add-ons</Text>
                   <View style={styles.choiceWrap}>
                     {addons.map((a) => {
                       const active = selectedAddons.some((sa) => sa.id === a.id);
