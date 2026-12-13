@@ -11,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import {
@@ -273,12 +274,7 @@ export function InventoryScreen() {
           {movFilter === 'custom' ? (
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginTop: 8 }}>
               <View style={{ flex: 1 }}>
-                <TextField
-                  label="Date (YYYY-MM-DD)"
-                  value={customDate}
-                  onChangeText={setCustomDate}
-                  placeholder="2026-12-13"
-                />
+                <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
               </View>
               <Button label="Apply" onPress={load} style={{ marginBottom: theme.spacing.md }} />
             </View>

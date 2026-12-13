@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
+import { DatePickerField } from '../../components/DatePickerField';
+import { Banner, Button, Card, Screen } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { formatCentavos } from '../../domain/services/CartService';
 import {
@@ -141,20 +142,10 @@ export function DashboardScreen() {
           <Card>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <View style={{ flex: 1 }}>
-                <TextField
-                  label="From (YYYY-MM-DD)"
-                  value={customFrom}
-                  onChangeText={setCustomFrom}
-                  placeholder="2026-12-13"
-                />
+                <DatePickerField label="From" value={customFrom} onChange={setCustomFrom} />
               </View>
               <View style={{ flex: 1 }}>
-                <TextField
-                  label="To (optional)"
-                  value={customTo}
-                  onChangeText={setCustomTo}
-                  placeholder="2026-12-13"
-                />
+                <DatePickerField label="To" value={customTo} onChange={setCustomTo} />
               </View>
             </View>
             <Button label="Apply Date Filter" onPress={load} />
