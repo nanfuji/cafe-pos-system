@@ -352,7 +352,7 @@ export function InventoryScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.itemName}>{item.ingredientName}</Text>
                   <Text style={styles.meta}>
-                    {item.reason.toUpperCase()}
+                    {(item.reason === 'waste' ? 'consumed' : item.reason).toUpperCase()}
                     {item.note ? ` · ${item.note}` : ''}
                   </Text>
                   <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
@@ -444,7 +444,7 @@ export function InventoryScreen() {
                     style={[styles.chip, reason === r && styles.chipActive]}
                   >
                     <Text style={[styles.chipText, reason === r && styles.chipTextActive]}>
-                      {r.toUpperCase()}
+                      {r === 'waste' ? 'CONSUMED' : r.toUpperCase()}
                     </Text>
                   </Pressable>
                 ))}

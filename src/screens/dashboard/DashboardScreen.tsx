@@ -12,7 +12,7 @@ import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type RangeKey = 'today' | '7d' | '30d' | 'custom';
+type RangeKey = 'today' | 'yesterday' | '7d' | 'custom';
 
 function parseYmd(raw: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
@@ -46,8 +46,13 @@ function getDateWindow(
   }
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
+  if (range === 'yesterday') {
+    start.setDate(start.getDate() - 1);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { startIso: start.toISOString(), endIso: end.toISOString() };
+  }
   if (range === '7d') start.setDate(start.getDate() - 6);
-  if (range === '30d') start.setDate(start.getDate() - 29);
   const end = new Date(now.getTime() + 60_000);
   return { startIso: start.toISOString(), endIso: end.toISOString() };
 }
@@ -123,8 +128,8 @@ export function DashboardScreen() {
           {(
             [
               ['today', 'Today'],
+              ['yesterday', 'Yesterday'],
               ['7d', 'Last 7 Days'],
-              ['30d', 'Last 30 Days'],
               ['custom', 'Custom Date'],
             ] as const
           ).map(([k, label]) => (
