@@ -206,6 +206,10 @@ export function ProductsScreen() {
         keyExtractor={(p) => p.id}
         refreshing={loading}
         onRefresh={load}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={5}
+        removeClippedSubviews
         contentContainerStyle={{ gap: theme.spacing.md }}
         ListEmptyComponent={
           <Text style={styles.empty}>{loading ? 'Loading...' : 'No products yet.'}</Text>

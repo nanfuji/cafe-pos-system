@@ -296,6 +296,10 @@ export function OrdersScreen() {
         keyExtractor={(o) => o.id}
         refreshing={loading}
         onRefresh={loadOrders}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={5}
+        removeClippedSubviews
         contentContainerStyle={{ gap: theme.spacing.md }}
         ListEmptyComponent={
           <Text style={styles.empty}>{loading ? 'Loading orders...' : 'No orders for this period.'}</Text>

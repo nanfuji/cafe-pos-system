@@ -138,9 +138,23 @@ export function PosScreen() {
 
   const loadCatalog = useCallback(async () => {
     if (!activeContext) return;
-    setLoading(true);
     setErrorMsg(null);
     setOfflineBanner(null);
+
+    let hasCached = false;
+    try {
+      const cached = await offlineStore.loadCatalog(activeContext.business.id);
+      if (cached) {
+        setCategories(cached.snapshot.categories);
+        setProducts(cached.snapshot.products);
+        setLoading(false);
+        hasCached = true;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    if (!hasCached) setLoading(true);
     try {
       const snap = await catalogRepo.fetchCatalog(activeContext.business.id);
       setCategories(snap.categories);
@@ -148,18 +162,9 @@ export function PosScreen() {
       await offlineStore.saveCatalog(activeContext.business.id, snap);
     } catch (e) {
       const norm = normalizeError(e);
-      if (norm.code === 'NETWORK_ERROR') {
-        try {
-          const cached = await offlineStore.loadCatalog(activeContext.business.id);
-          if (cached) {
-            setCategories(cached.snapshot.categories);
-            setProducts(cached.snapshot.products);
-            setOfflineBanner('Offline mode — showing cached menu. Cash orders will queue locally.');
-            return;
-          }
-        } catch {
-          // Fall through to network error message if cache read fails
-        }
+      if (norm.code === 'NETWORK_ERROR' && hasCached) {
+        setOfflineBanner('Offline mode — showing cached menu. Cash orders will queue locally.');
+        return;
       }
       setErrorMsg(norm.userMessage);
     } finally {
@@ -568,6 +573,10 @@ export function PosScreen() {
             key={isTablet ? 'tablet-3' : 'phone-2'}
             refreshing={loading}
             onRefresh={loadCatalog}
+            initialNumToRender={12}
+            maxToRenderPerBatch={12}
+            windowSize={5}
+            removeClippedSubviews
             columnWrapperStyle={{ gap: theme.spacing.md }}
             contentContainerStyle={{ gap: theme.spacing.md, paddingBottom: 100 }}
             ListEmptyComponent={

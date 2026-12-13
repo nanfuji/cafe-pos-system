@@ -290,6 +290,10 @@ export function InventoryScreen() {
           keyExtractor={(i) => i.id}
           refreshing={loading}
           onRefresh={load}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews
           contentContainerStyle={{ gap: theme.spacing.md }}
           ListEmptyComponent={
             <Text style={styles.empty}>{loading ? 'Loading...' : 'No ingredients yet.'}</Text>
@@ -340,6 +344,10 @@ export function InventoryScreen() {
           keyExtractor={(m) => String(m.id)}
           refreshing={loading}
           onRefresh={load}
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          windowSize={5}
+          removeClippedSubviews
           contentContainerStyle={{ gap: theme.spacing.sm }}
           ListEmptyComponent={
             <Text style={styles.empty}>

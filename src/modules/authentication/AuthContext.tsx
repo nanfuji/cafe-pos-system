@@ -121,7 +121,14 @@ export function AuthProvider({
   );
 
   const signOut = useCallback(async () => {
-    await repo.signOut();
+    try {
+      await repo.signOut();
+    } finally {
+      setSession(null);
+      setContexts([]);
+      setSelectedBusinessId(null);
+      setSelectedBranchId(null);
+    }
   }, [repo]);
 
   const resetPassword = useCallback(
