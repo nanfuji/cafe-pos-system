@@ -90,7 +90,7 @@ export function InventoryScreen() {
 
   // Stock adjustment modal
   const [adjusting, setAdjusting] = useState<IngredientStock | null>(null);
-  const [reason, setReason] = useState<'restock' | 'waste' | 'adjustment'>('restock');
+  const [reason, setReason] = useState<'restock' | 'waste'>('restock');
   const [deltaInput, setDeltaInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
 
@@ -437,7 +437,7 @@ export function InventoryScreen() {
               <Text style={styles.modalTitle}>Adjust {adjusting?.name}</Text>
               {formError ? <Banner message={formError} tone="danger" /> : null}
               <View style={[styles.chips, { marginBottom: theme.spacing.md }]}>
-                {(['restock', 'waste', 'adjustment'] as const).map((r) => (
+                {(['restock', 'waste'] as const).map((r) => (
                   <Pressable
                     key={r}
                     onPress={() => setReason(r)}
@@ -453,8 +453,8 @@ export function InventoryScreen() {
                 label={`Quantity (${adjusting?.unit ?? ''})`}
                 value={deltaInput}
                 onChangeText={setDeltaInput}
-                placeholder={reason === 'adjustment' ? 'e.g. -5 or 10' : 'e.g. 500'}
-                keyboardType="numbers-and-punctuation"
+                placeholder="e.g. 500"
+                keyboardType="decimal-pad"
               />
               <TextField
                 label="Note (optional)"
