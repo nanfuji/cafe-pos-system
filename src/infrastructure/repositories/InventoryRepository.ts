@@ -71,6 +71,24 @@ export class SupabaseInventoryRepository {
     if (error) throw normalizeError(error);
   }
 
+  async updateIngredient(
+    businessId: string,
+    ingredientId: string,
+    input: { name: string; unit: IngredientUnit; lowStockThreshold: number; substitutePrice: number | null }
+  ): Promise<void> {
+    const { error } = await this.db
+      .from('ingredients')
+      .update({
+        name: input.name.trim(),
+        unit: input.unit,
+        low_stock_threshold: input.lowStockThreshold,
+        substitute_price: input.substitutePrice,
+      })
+      .eq('id', ingredientId)
+      .eq('business_id', businessId);
+    if (error) throw normalizeError(error);
+  }
+
   async updateIngredientSubstitutePrice(
     businessId: string,
     ingredientId: string,

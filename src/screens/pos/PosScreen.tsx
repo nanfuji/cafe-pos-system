@@ -25,7 +25,7 @@ import {
   SubstituteIngredient,
 } from '../../domain/entities/types';
 import { CashPayment } from '../../domain/pricing';
-import { CartService, formatCentavos } from '../../domain/services/CartService';
+import { CartItem, CartService, formatCentavos } from '../../domain/services/CartService';
 import { canQueueOffline } from '../../domain/services/OutboxPolicy';
 import { SupabaseCatalogRepository } from '../../infrastructure/repositories/CatalogRepository';
 import { CreateOrderInput, SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
@@ -75,8 +75,10 @@ export function PosScreen() {
     ]
   );
   const [cartTick, setCartTick] = useState(0);
-  const [discountInput, setDiscountInput] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  const [discountItem, setDiscountItem] = useState<CartItem | null>(null);
+  const [itemDiscPct, setItemDiscPct] = useState('');
+  const [itemDiscError, setItemDiscError] = useState<string | null>(null);
 
   // Modals
   const [customizing, setCustomizing] = useState<Product | null>(null);
@@ -187,7 +189,7 @@ export function PosScreen() {
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {
     cart.clear();
-    setDiscountInput('');
+    setDiscountItem(null);
     setOrderNotes('');
     setIdempotencyKey(null);
     setCustomizing(null);
@@ -307,16 +309,30 @@ export function PosScreen() {
     }
   };
 
-  const discountCentavos = useMemo(() => {
-    if (!discountInput.trim()) return 0;
-    return parsePesoToCentavos(discountInput) ?? 0;
-  }, [discountInput]);
+  const openItemDiscount = (item: CartItem) => {
+    if (!hasPermission('discounts.apply')) return;
+    setDiscountItem(item);
+    setItemDiscPct(item.discountBps ? String(item.discountBps / 100) : '');
+    setItemDiscError(null);
+  };
 
-  const handleDiscountChange = (raw: string) => {
-    setDiscountInput(raw);
-    const parsed = raw.trim() ? parsePesoToCentavos(raw) : 0;
-    cart.setDiscount(parsed && parsed > 0 ? { kind: 'fixed', amount: parsed } : undefined);
+  const saveItemDiscount = () => {
+    if (!discountItem) return;
+    const raw = itemDiscPct.trim();
+    if (!raw) {
+      cart.setItemDiscount(discountItem.key, 0);
+      bumpCart();
+      setDiscountItem(null);
+      return;
+    }
+    const pct = Number.parseFloat(raw);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      setItemDiscError('Enter a percentage between 0 and 100.');
+      return;
+    }
+    cart.setItemDiscount(discountItem.key, Math.round(pct * 100));
     bumpCart();
+    setDiscountItem(null);
   };
 
   const openCheckout = () => {
@@ -365,6 +381,7 @@ export function PosScreen() {
         productId: i.product.id,
         choiceIds: i.choices.map((c) => c.id),
         ...(i.substitute ? { substituteIngredientId: i.substitute.id } : {}),
+        ...(i.discountBps ? { discountBps: i.discountBps } : {}),
         quantity: i.quantity,
         note: i.note,
       })),
@@ -372,7 +389,6 @@ export function PosScreen() {
         payMethod === 'cash'
           ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
           : { method: payMethod, reference: refInput.trim() },
-      discountAmount: discountCentavos,
       notes: orderNotes.trim() || undefined,
     };
 
@@ -380,7 +396,6 @@ export function PosScreen() {
       const res = await orderRepo.createOrder(orderInput);
 
       cart.clear();
-      setDiscountInput('');
       setOrderNotes('');
       setIdempotencyKey(null);
       setCartTick((t) => t + 1);
@@ -393,7 +408,6 @@ export function PosScreen() {
           await offlineStore.enqueueCashOrder(activeContext.business.id, orderInput, totals.total);
           const changeDue = computedChange ?? 0;
           cart.clear();
-          setDiscountInput('');
           setOrderNotes('');
           setIdempotencyKey(null);
           setCartTick((t) => t + 1);
@@ -421,7 +435,6 @@ export function PosScreen() {
           <Pressable
             onPress={() => {
               cart.clear();
-              setDiscountInput('');
               setOrderNotes('');
               bumpCart();
             }}
@@ -437,7 +450,7 @@ export function PosScreen() {
         ) : (
           cart.getItems().map((item) => (
             <View key={item.key} style={styles.cartRow}>
-              <View style={{ flex: 1 }}>
+              <Pressable style={{ flex: 1 }} onPress={() => openItemDiscount(item)}>
                 <Text style={styles.cartItemName}>{item.product.name}</Text>
                 {item.choices.length > 0 || item.substitute ? (
                   <Text style={styles.cartItemMeta}>
@@ -447,8 +460,17 @@ export function PosScreen() {
                     ].join(', ')}
                   </Text>
                 ) : null}
+                {item.discountBps && item.discountBps > 0 ? (
+                  <Text style={[styles.cartItemMeta, { color: theme.colors.accent, fontWeight: '700' }]}>
+                    {item.discountBps / 100}% Off
+                  </Text>
+                ) : hasPermission('discounts.apply') ? (
+                  <Text style={[styles.cartItemMeta, { color: theme.colors.accent }]}>
+                    Tap to add % discount
+                  </Text>
+                ) : null}
                 {item.note ? <Text style={styles.cartItemMeta}>Note: {item.note}</Text> : null}
-              </View>
+              </Pressable>
               <View style={styles.qtyControls}>
                 <Pressable
                   style={styles.qtyBtn}
@@ -474,17 +496,6 @@ export function PosScreen() {
           ))
         )}
       </ScrollView>
-
-      {hasPermission('discounts.apply') && cart.itemCount() > 0 ? (
-        <TextInput
-          value={discountInput}
-          onChangeText={handleDiscountChange}
-          keyboardType="decimal-pad"
-          placeholder={`Discount (${currency}, e.g. 25.00)...`}
-          placeholderTextColor={theme.colors.textSecondary}
-          style={[styles.searchInput, { marginTop: theme.spacing.sm, marginBottom: 0 }]}
-        />
-      ) : null}
 
       {cart.itemCount() > 0 ? (
         <TextInput
@@ -897,6 +908,35 @@ export function PosScreen() {
                 />
               </View>
             </ScrollView>
+          </Card>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Per-Item Discount (%) Modal */}
+      <Modal visible={Boolean(discountItem)} animationType="fade" transparent>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Card style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Discount · {discountItem?.product.name}</Text>
+            {itemDiscError ? <Banner message={itemDiscError} tone="danger" /> : null}
+            <TextField
+              label="Discount Percentage (%)"
+              value={itemDiscPct}
+              onChangeText={setItemDiscPct}
+              keyboardType="decimal-pad"
+              placeholder="e.g. 20 (leave blank for 0%)"
+            />
+            <View style={styles.modalActions}>
+              <Button
+                label="Cancel"
+                variant="secondary"
+                onPress={() => setDiscountItem(null)}
+                style={{ flex: 1 }}
+              />
+              <Button label="Apply" onPress={saveItemDiscount} style={{ flex: 1 }} />
+            </View>
           </Card>
         </KeyboardAvoidingView>
       </Modal>

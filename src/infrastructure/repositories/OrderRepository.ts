@@ -7,6 +7,7 @@ export interface CreateOrderItemPayload {
   productId: string;
   choiceIds: string[];
   substituteIngredientId?: string;
+  discountBps?: number;
   quantity: number;
   note?: string;
 }
@@ -111,6 +112,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         choice_ids: i.choiceIds,
         quantity: i.quantity,
         ...(i.substituteIngredientId ? { substitute_ingredient_id: i.substituteIngredientId } : {}),
+        ...(i.discountBps ? { discount_bps: i.discountBps } : {}),
         ...(i.note ? { note: i.note } : {}),
       })),
       p_payment: input.payment,

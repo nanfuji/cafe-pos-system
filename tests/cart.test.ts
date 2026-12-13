@@ -71,6 +71,19 @@ describe('CartService', () => {
     expect(cart.totals().total).toBe(17000);
   });
 
+  it('applies per-item percentage discount only to that item', () => {
+    const cart = new CartService({ taxBasisPoints: 0, taxInclusive: true, serviceChargeBasisPoints: 0 });
+    const reg = latte.optionGroups[0]!.choices[0]!;
+    const water: Product = { id: 'prod-2', categoryId: 'cat-1', name: 'Water', price: 3000, imagePath: null, isAvailable: true, optionGroups: [] };
+    cart.addItem(latte, [reg], 1); // 120.00
+    cart.addItem(water, [], 1);    // 30.00
+    const latteKey = cart.getItems()[0]!.key;
+    cart.setItemDiscount(latteKey, 2000); // 20% off 120.00 = 24.00
+    const t = cart.totals();
+    expect(t.discount).toBe(2400);
+    expect(t.total).toBe(12600);
+  });
+
   it('formats PHP centavos cleanly', () => {
     expect(formatCentavos(34000)).toBe('₱340.00');
   });

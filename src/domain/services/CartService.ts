@@ -1,4 +1,4 @@
-import { Centavos } from '../money';
+import { Centavos, mulDivRound } from '../money';
 import { CartLine, Discount, OrderTotals, PricingConfig, PricingService } from '../pricing';
 import { OptionChoice, Product, SubstituteIngredient } from '../entities/types';
 
@@ -9,6 +9,7 @@ export interface CartItem {
   substitute?: SubstituteIngredient;
   quantity: number;
   note?: string;
+  discountBps?: number;
 }
 
 export function formatCentavos(amount: Centavos, currency = 'PHP'): string {
@@ -96,6 +97,14 @@ export class CartService {
     if (item) item.quantity = quantity;
   }
 
+  setItemDiscount(key: string, discountBps: number): void {
+    if (!Number.isInteger(discountBps) || discountBps < 0 || discountBps > 10000) {
+      throw new RangeError('Discount percentage must be between 0% and 100%');
+    }
+    const item = this.items.find((i) => i.key === key);
+    if (item) item.discountBps = discountBps;
+  }
+
   clear(): void {
     this.items = [];
     this.discount = undefined;
@@ -113,6 +122,16 @@ export class CartService {
       ],
       quantity: item.quantity,
     }));
+    const itemDiscountTotal = this.items.reduce((sum, item, idx) => {
+      const bps = item.discountBps ?? 0;
+      if (bps <= 0) return sum;
+      const lineAmt = this.pricing.lineTotal(lines[idx]!);
+      return sum + mulDivRound(lineAmt, bps, 10000);
+    }, 0);
+
+    if (itemDiscountTotal > 0 && !this.discount) {
+      return this.pricing.totals(lines, { kind: 'fixed', amount: itemDiscountTotal });
+    }
     return this.pricing.totals(lines, this.discount);
   }
 
