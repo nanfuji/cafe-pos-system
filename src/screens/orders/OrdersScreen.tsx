@@ -117,15 +117,17 @@ export function OrdersScreen() {
   const [pettyError, setPettyError] = useState<string | null>(null);
   const [savingPetty, setSavingPetty] = useState(false);
 
-  // Expense modal
+  // Expense modal (Add or Edit)
   const [expenseOpen, setExpenseOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<RegisterExpenseItem | null>(null);
   const [expenseAmt, setExpenseAmt] = useState('');
   const [expenseDesc, setExpenseDesc] = useState('');
   const [expenseError, setExpenseError] = useState<string | null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
 
-  // Order details modal
+  // Order details & partial refund modal
   const [selectedOrder, setSelectedOrder] = useState<OrderDetails | null>(null);
+  const [refundSelectedIds, setRefundSelectedIds] = useState<Set<string>>(new Set());
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const loadOrders = useCallback(async () => {
@@ -260,8 +262,13 @@ export function OrdersScreen() {
         setSavingExpense(false);
         return;
       }
-      await repo.addExpense(activeBranch.id, win.shiftDate, centavos, expenseDesc.trim());
+      if (editingExpense) {
+        await repo.updateExpense(editingExpense.id, centavos, expenseDesc.trim());
+      } else {
+        await repo.addExpense(activeBranch.id, win.shiftDate, centavos, expenseDesc.trim());
+      }
       setExpenseOpen(false);
+      setEditingExpense(null);
       setExpenseAmt('');
       setExpenseDesc('');
       await loadOrders();
@@ -277,6 +284,7 @@ export function OrdersScreen() {
     try {
       const details = await repo.fetchOrderDetails(orderId);
       setSelectedOrder(details);
+      setRefundSelectedIds(new Set());
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
@@ -284,10 +292,22 @@ export function OrdersScreen() {
     }
   };
 
-  const confirmRefund = (order: OrderSummary) => {
+  const toggleRefundItem = (itemId: string) => {
+    setRefundSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  };
+
+  const confirmRefund = (order: OrderSummary, itemIds?: string[]) => {
+    const isPartial = Boolean(itemIds && itemIds.length > 0);
     Alert.alert(
-      `Refund Receipt #${order.receiptNo}?`,
-      'This will mark the order refunded and restore recipe ingredients to branch stock.',
+      isPartial
+        ? `Refund ${itemIds!.length} item(s) from Receipt #${order.receiptNo}?`
+        : `Refund entire Receipt #${order.receiptNo}?`,
+      'This will restore the refunded item ingredients to branch stock.',
       [
         { text: 'Keep', style: 'cancel' },
         {
@@ -295,8 +315,9 @@ export function OrdersScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Admin refund');
+              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Admin refund', itemIds);
               setSelectedOrder(null);
+              setRefundSelectedIds(new Set());
               await loadOrders();
             } catch (e) {
               setErrorMsg(normalizeError(e).userMessage);
@@ -393,6 +414,7 @@ export function OrdersScreen() {
                   {canProcessPayments && dateFilter !== 'all' ? (
                     <Pressable
                       onPress={() => {
+                        setEditingExpense(null);
                         setExpenseAmt('');
                         setExpenseDesc('');
                         setExpenseError(null);
@@ -447,12 +469,25 @@ export function OrdersScreen() {
                     Expenses ({expenses.length})
                   </Text>
                   {expenses.map((ex) => (
-                    <View key={ex.id} style={styles.expenseRow}>
-                      <Text style={styles.meta}>{ex.description}</Text>
+                    <Pressable
+                      key={ex.id}
+                      style={styles.expenseRow}
+                      onPress={() => {
+                        if (!canProcessPayments) return;
+                        setEditingExpense(ex);
+                        setExpenseAmt((ex.amount / 100).toFixed(2));
+                        setExpenseDesc(ex.description);
+                        setExpenseError(null);
+                        setExpenseOpen(true);
+                      }}
+                    >
+                      <Text style={styles.meta}>
+                        {ex.description} {canProcessPayments ? '(Edit)' : ''}
+                      </Text>
                       <Text style={[styles.meta, { color: theme.colors.danger, fontWeight: '700' }]}>
                         -{formatCentavos(ex.amount, currency)}
                       </Text>
-                    </View>
+                    </Pressable>
                   ))}
                 </View>
               ) : null}
@@ -504,30 +539,42 @@ export function OrdersScreen() {
                     {new Date(selectedOrder.createdAt).toLocaleString()}
                   </Text>
 
-                  {selectedOrder.items.map((it) => (
-                    <View key={it.id} style={styles.detailItem}>
-                      <View style={styles.row}>
-                        <Text style={styles.detailItemName}>
-                          {it.quantity}× {it.productName}
-                        </Text>
-                        <Text style={styles.detailItemName}>
-                          {formatCentavos(it.lineTotal, currency)}
-                        </Text>
-                      </View>
-                      {it.options.length > 0 ? (
-                        <Text style={styles.meta}>
-                          {it.options
-                            .map((o) =>
-                              o.price_delta && o.price_delta > 0
-                                ? `${o.name} (+${formatCentavos(o.price_delta, currency)})`
-                                : o.name
-                            )
-                            .join(', ')}
-                        </Text>
-                      ) : null}
-                      {it.note ? <Text style={styles.meta}>Note: {it.note}</Text> : null}
-                    </View>
-                  ))}
+                  {selectedOrder.items.map((it) => {
+                    const checked = refundSelectedIds.has(it.id);
+                    const canSelect = canManageOrders && selectedOrder.status === 'completed' && !it.isRefunded;
+                    return (
+                      <Pressable
+                        key={it.id}
+                        disabled={!canSelect}
+                        onPress={() => toggleRefundItem(it.id)}
+                        style={[styles.detailItem, checked && { backgroundColor: theme.colors.accentSoft }]}
+                      >
+                        <View style={styles.row}>
+                          <Text style={styles.detailItemName}>
+                            {canSelect ? (checked ? '☑ ' : '☐ ') : ''}
+                            {it.quantity}× {it.productName}
+                            {it.isRefunded ? ' (REFUNDED)' : ''}
+                          </Text>
+                          <Text style={styles.detailItemName}>
+                            {formatCentavos(it.lineTotal, currency)}
+                          </Text>
+                        </View>
+                        {it.options.length > 0 ? (
+                          <Text style={styles.meta}>
+                            {it.options
+                              .map((o) => {
+                                const cleanName = o.name.replace(/(\d+(?:\.\d+)?)\s*%\s*Off/i, (_, n) => `${Number(n)}% Off`);
+                                return o.price_delta && o.price_delta !== 0
+                                  ? `${cleanName} (${o.price_delta > 0 ? '+' : ''}${formatCentavos(o.price_delta, currency)})`
+                                  : cleanName;
+                              })
+                              .join(', ')}
+                          </Text>
+                        ) : null}
+                        {it.note ? <Text style={styles.meta}>Note: {it.note}</Text> : null}
+                      </Pressable>
+                    );
+                  })}
 
                   {selectedOrder.notes ? (
                     <Text style={[styles.meta, { marginTop: 8, fontWeight: '600' }]}>
@@ -577,19 +624,26 @@ export function OrdersScreen() {
                     />
                     {canManageOrders && selectedOrder.status === 'completed' ? (
                       <Button
-                        label="Refund"
+                        label={
+                          refundSelectedIds.size > 0
+                            ? `Refund Selected (${refundSelectedIds.size})`
+                            : 'Refund All'
+                        }
                         variant="danger"
                         onPress={() =>
-                          confirmRefund({
-                            id: selectedOrder.id,
-                            receiptNo: selectedOrder.receiptNo,
-                            status: selectedOrder.status,
-                            total: selectedOrder.total,
-                            createdAt: selectedOrder.createdAt,
-                            paymentMethod: selectedOrder.paymentMethod,
-                            verification: selectedOrder.verification,
-                            paymentReference: selectedOrder.paymentReference,
-                          })
+                          confirmRefund(
+                            {
+                              id: selectedOrder.id,
+                              receiptNo: selectedOrder.receiptNo,
+                              status: selectedOrder.status,
+                              total: selectedOrder.total,
+                              createdAt: selectedOrder.createdAt,
+                              paymentMethod: selectedOrder.paymentMethod,
+                              verification: selectedOrder.verification,
+                              paymentReference: selectedOrder.paymentReference,
+                            },
+                            refundSelectedIds.size > 0 ? Array.from(refundSelectedIds) : undefined
+                          )
                         }
                         style={{ flex: 1 }}
                       />
@@ -610,7 +664,9 @@ export function OrdersScreen() {
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>Add Register Expense</Text>
+              <Text style={styles.modalTitle}>
+                {editingExpense ? 'Edit Register Expense' : 'Add Register Expense'}
+              </Text>
               {expenseError ? <Banner message={expenseError} tone="danger" /> : null}
               <TextField
                 label={`Amount (${currency})`}

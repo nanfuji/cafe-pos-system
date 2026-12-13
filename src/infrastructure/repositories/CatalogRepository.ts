@@ -11,6 +11,7 @@ export interface CatalogSnapshot {
 
 export interface ProductAdminDetails {
   cost: Centavos;
+  substituteQty: number | null;
   recipe: RecipeLine[];
 }
 
@@ -20,6 +21,7 @@ export interface SaveProductWithOptionsInput {
   name: string;
   price: Centavos;
   cost: Centavos;
+  substituteQty?: number | null;
   isAvailable: boolean;
   hasHotIced: boolean;
   addons: Array<{ name: string; priceDelta: Centavos }>;
@@ -139,7 +141,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
   }
 
   async fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails> {
-    const [costRes, recRes] = await Promise.all([
+    const [costRes, recRes, prodRes] = await Promise.all([
       this.db
         .from('product_costs')
         .select('cost')
@@ -151,12 +153,23 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .select('ingredient_id, quantity')
         .eq('product_id', productId)
         .eq('business_id', businessId),
+      this.db
+        .from('products')
+        .select('substitute_qty')
+        .eq('id', productId)
+        .eq('business_id', businessId)
+        .maybeSingle(),
     ]);
     if (costRes.error) throw normalizeError(costRes.error);
     if (recRes.error) throw normalizeError(recRes.error);
+    if (prodRes.error) throw normalizeError(prodRes.error);
 
     return {
       cost: costRes.data ? Number(costRes.data.cost) : 0,
+      substituteQty:
+        prodRes.data?.substitute_qty === null || prodRes.data?.substitute_qty === undefined
+          ? null
+          : Number(prodRes.data.substitute_qty),
       recipe: (recRes.data ?? []).map((r) => ({
         ingredientId: String(r.ingredient_id),
         quantity: Number(r.quantity),
@@ -186,6 +199,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       p_addons: input.addons.map((a) => ({ name: a.name.trim(), price_delta: a.priceDelta })),
       p_cost: input.cost,
       p_recipe: input.recipe.map((r) => ({ ingredient_id: r.ingredientId, quantity: r.quantity })),
+      p_substitute_qty: input.substituteQty ?? null,
     });
     if (error) throw normalizeError(error);
     return String(data);

@@ -43,6 +43,7 @@ export interface OrderDetailItem {
   options: Array<{ group?: string; name: string; price_delta?: number }>;
   note: string | null;
   lineTotal: Centavos;
+  isRefunded: boolean;
 }
 
 export interface OrderDetails {
@@ -176,7 +177,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
       .from('orders')
       .select(`
         id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at,
-        order_items ( id, product_name, unit_price, quantity, options, note, line_total ),
+        order_items ( id, product_name, unit_price, quantity, options, note, line_total, is_refunded ),
         payments ( method, verification, reference, tendered, change_given )
       `)
       .eq('id', orderId)
@@ -193,7 +194,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         change_given: number;
       }>) ?? [];
     const p = payments[0];
-    const rawItems =
+      const rawItems =
       (data.order_items as Array<{
         id: string;
         product_name: string;
@@ -202,6 +203,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         options: Array<{ group?: string; name: string; price_delta?: number }>;
         note: string | null;
         line_total: number;
+        is_refunded: boolean;
       }>) ?? [];
 
     return {
@@ -228,6 +230,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         options: it.options ?? [],
         note: it.note ?? null,
         lineTotal: Number(it.line_total),
+        isRefunded: Boolean(it.is_refunded),
       })),
     };
   }
@@ -282,6 +285,15 @@ export class SupabaseOrderRepository implements IOrderRepository {
     const { error } = await this.db.rpc('add_register_expense', {
       p_branch: branchId,
       p_shift_date: shiftDate,
+      p_amount: amount,
+      p_description: description.trim(),
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async updateExpense(expenseId: string, amount: Centavos, description: string): Promise<void> {
+    const { error } = await this.db.rpc('update_register_expense', {
+      p_expense_id: expenseId,
       p_amount: amount,
       p_description: description.trim(),
     });

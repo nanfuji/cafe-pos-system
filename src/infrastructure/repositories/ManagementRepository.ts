@@ -92,11 +92,17 @@ export class SupabaseManagementRepository {
     };
   }
 
-  async cancelOrRefundOrder(orderId: string, action: 'cancel' | 'refund', reason?: string): Promise<void> {
+  async cancelOrRefundOrder(
+    orderId: string,
+    action: 'cancel' | 'refund',
+    reason?: string,
+    itemIds?: string[]
+  ): Promise<void> {
     const { error } = await this.db.rpc('cancel_or_refund_order', {
       p_order: orderId,
       p_action: action,
       p_reason: reason?.trim() || null,
+      p_item_ids: itemIds && itemIds.length > 0 ? itemIds : null,
     });
     if (error) throw normalizeError(error);
   }
