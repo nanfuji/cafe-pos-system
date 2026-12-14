@@ -194,6 +194,14 @@ export function PosScreen() {
     }, [loadCatalog, refreshPending])
   );
 
+  useEffect(() => {
+    if (pendingCount === 0) return;
+    const t = setInterval(() => {
+      void refreshPending();
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [pendingCount, refreshPending]);
+
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {
     cart.clear();
@@ -435,6 +443,8 @@ export function PosScreen() {
         } catch {
           setPayError('Offline and unable to save locally. Please try again.');
         }
+      } else if (norm.code === 'NETWORK_ERROR' && !canQueueOffline(payMethod)) {
+        setPayError('Offline: Only Cash orders can be queued offline. GCash, Maya, and Card require internet.');
       } else {
         setPayError(norm.userMessage);
       }

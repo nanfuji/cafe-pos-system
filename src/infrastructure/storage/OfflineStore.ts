@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { MemberContext } from '../../domain/entities/types';
 import { Centavos } from '../../domain/money';
 import { canQueueOffline, OutboxStatus } from '../../domain/services/OutboxPolicy';
 import { CatalogSnapshot } from '../repositories/CatalogRepository';
@@ -37,6 +38,11 @@ class OfflineStore {
             status TEXT NOT NULL,
             last_error TEXT,
             created_at TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS auth_context_cache (
+            user_id TEXT PRIMARY KEY NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL
           );
         `);
         return db;
@@ -131,6 +137,38 @@ class OfflineStore {
   async removeConfirmed(idempotencyKey: string): Promise<void> {
     const db = await this.getDb();
     await db.runAsync('DELETE FROM order_outbox WHERE idempotency_key = ?', idempotencyKey);
+  }
+
+  async saveMemberContexts(userId: string, contexts: MemberContext[]): Promise<void> {
+    const db = await this.getDb();
+    const serializable = contexts.map((c) => ({
+      ...c,
+      permissions: Array.from(c.permissions),
+    }));
+    await db.runAsync(
+      `INSERT INTO auth_context_cache (user_id, payload, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+      userId,
+      JSON.stringify(serializable),
+      new Date().toISOString()
+    );
+  }
+
+  async loadMemberContexts(userId: string): Promise<MemberContext[] | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<{ payload: string }>(
+      'SELECT payload FROM auth_context_cache WHERE user_id = ?',
+      userId
+    );
+    if (!row) return null;
+    const raw = JSON.parse(row.payload) as Array<
+      Omit<MemberContext, 'permissions'> & { permissions: string[] }
+    >;
+    return raw.map((c) => ({
+      ...c,
+      permissions: new Set(c.permissions),
+    }));
   }
 }
 
