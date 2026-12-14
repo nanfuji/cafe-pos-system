@@ -189,7 +189,10 @@ export function OrdersScreen() {
       for (const item of latest) {
         await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
         try {
-          await repo.createOrder(item.payload);
+          await repo.createOrder({
+            ...item.payload,
+            createdAt: item.payload.createdAt ?? item.createdAt,
+          });
           await offlineStore.removeConfirmed(item.idempotencyKey);
         } catch (err) {
           const norm = normalizeError(err);

@@ -145,7 +145,10 @@ export function AuthProvider({
         for (const item of pending) {
           await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
           try {
-            await orderRepo.createOrder(item.payload);
+            await orderRepo.createOrder({
+              ...item.payload,
+              createdAt: item.payload.createdAt ?? item.createdAt,
+            });
             await offlineStore.removeConfirmed(item.idempotencyKey);
           } catch (err) {
             const norm = normalizeError(err);

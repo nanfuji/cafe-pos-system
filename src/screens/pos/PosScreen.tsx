@@ -124,7 +124,10 @@ export function PosScreen() {
       for (const item of list) {
         await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
         try {
-          await orderRepo.createOrder(item.payload);
+          await orderRepo.createOrder({
+            ...item.payload,
+            createdAt: item.payload.createdAt ?? item.createdAt,
+          });
           await offlineStore.removeConfirmed(item.idempotencyKey);
         } catch (err) {
           const norm = normalizeError(err);
@@ -414,6 +417,7 @@ export function PosScreen() {
           ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
           : { method: payMethod, reference: refInput.trim() },
       notes: orderNotes.trim() || undefined,
+      createdAt: new Date().toISOString(),
     };
 
     try {

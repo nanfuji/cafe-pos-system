@@ -23,6 +23,7 @@ export interface CreateOrderInput {
   discountBasisPoints?: number;
   discountAmount?: Centavos;
   notes?: string;
+  createdAt?: string;
 }
 
 export interface OrderSummary {
@@ -124,6 +125,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
       p_discount_bps: input.discountBasisPoints ?? 0,
       p_notes: input.notes ?? null,
       p_discount_amount: input.discountAmount ?? 0,
+      p_created_at: input.createdAt ?? null,
     });
 
     if (error) throw normalizeError(error);
