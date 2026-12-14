@@ -22,6 +22,11 @@
       "package": "com.cafepos.app",
       "versionCode": 1
     },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/logos/astro-white-on-black.png"
+    },
     "plugins": [
       "expo-secure-store",
       "expo-status-bar",

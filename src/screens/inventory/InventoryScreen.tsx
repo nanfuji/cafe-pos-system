@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -16,6 +15,7 @@ import {
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
+import { confirmDestructive } from '../../core/utils/confirmAlert';
 import { parsePesoToCentavos } from '../../domain/money';
 import { formatCentavos } from '../../domain/services/CartService';
 import {
@@ -338,25 +338,19 @@ export function InventoryScreen() {
 
   const confirmDeleteIngredient = (ing: IngredientStock) => {
     if (!activeContext) return;
-    Alert.alert(
+    confirmDestructive(
       `Delete ${ing.name}?`,
       'This removes the ingredient from active inventory while preserving historical movement records.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await repo.archiveIngredient(activeContext.business.id, ing.id);
-              setManaging(null);
-              await load();
-            } catch (e) {
-              setErrorMsg(normalizeError(e).userMessage);
-            }
-          },
-        },
-      ]
+      'Delete',
+      async () => {
+        try {
+          await repo.archiveIngredient(activeContext.business.id, ing.id);
+          setManaging(null);
+          await load();
+        } catch (e) {
+          setErrorMsg(normalizeError(e).userMessage);
+        }
+      }
     );
   };
 

@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -15,6 +14,7 @@ import {
 } from 'react-native';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
+import { confirmDestructive } from '../../core/utils/confirmAlert';
 import { parsePesoToCentavos } from '../../domain/money';
 import { Category, Product, RecipeLine } from '../../domain/entities/types';
 import { formatCentavos } from '../../domain/services/CartService';
@@ -216,28 +216,22 @@ export function ProductsScreen() {
 
   const confirmDeleteProduct = (product: Product) => {
     if (!activeContext) return;
-    Alert.alert(
+    confirmDestructive(
       `Delete ${product.name}?`,
       'This removes the product from the menu while preserving historical order records.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setBusy(true);
-            try {
-              await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
-              setModalOpen(false);
-              await load();
-            } catch (e) {
-              setFormError(normalizeError(e).userMessage);
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ]
+      'Delete',
+      async () => {
+        setBusy(true);
+        try {
+          await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
+          setModalOpen(false);
+          await load();
+        } catch (e) {
+          setFormError(normalizeError(e).userMessage);
+        } finally {
+          setBusy(false);
+        }
+      }
     );
   };
 

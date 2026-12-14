@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,6 +13,7 @@ import {
 } from 'react-native';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
+import { confirmDestructive } from '../../core/utils/confirmAlert';
 import {
   BusinessMemberItem,
   RoleOption,
@@ -191,59 +191,47 @@ export function SettingsScreen() {
 
   const confirmDeleteMember = (m: BusinessMemberItem) => {
     if (!activeContext) return;
-    Alert.alert(
+    confirmDestructive(
       `Delete ${m.fullName}?`,
       'This permanently removes this account from this cafe.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Account',
-          style: 'destructive',
-          onPress: async () => {
-            setBusy(true);
-            setErrorMsg(null);
-            try {
-              await repo.removeMember(activeContext.business.id, m.id);
-              setManagingMember(null);
-              await loadTeam();
-              setInfoMsg(`${m.fullName} removed.`);
-            } catch (e) {
-              setErrorMsg(normalizeError(e).userMessage);
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ]
+      'Delete Account',
+      async () => {
+        setBusy(true);
+        setErrorMsg(null);
+        try {
+          await repo.removeMember(activeContext.business.id, m.id);
+          setManagingMember(null);
+          await loadTeam();
+          setInfoMsg(`${m.fullName} removed.`);
+        } catch (e) {
+          setErrorMsg(normalizeError(e).userMessage);
+        } finally {
+          setBusy(false);
+        }
+      }
     );
   };
 
   const confirmDeleteCafe = () => {
     if (!activeContext) return;
     const cafeName = activeContext.business.name;
-    Alert.alert(
+    confirmDestructive(
       `Delete "${cafeName}"?`,
       'This will delete this cafe and all of its menu, inventory, and team access. This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Cafe',
-          style: 'destructive',
-          onPress: async () => {
-            setBusy(true);
-            setErrorMsg(null);
-            try {
-              await repo.deleteBusiness(activeContext.business.id);
-              await refreshContexts();
-              setInfoMsg(`"${cafeName}" deleted.`);
-            } catch (e) {
-              setErrorMsg(normalizeError(e).userMessage);
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ]
+      'Delete Cafe',
+      async () => {
+        setBusy(true);
+        setErrorMsg(null);
+        try {
+          await repo.deleteBusiness(activeContext.business.id);
+          await refreshContexts();
+          setInfoMsg(`"${cafeName}" deleted.`);
+        } catch (e) {
+          setErrorMsg(normalizeError(e).userMessage);
+        } finally {
+          setBusy(false);
+        }
+      }
     );
   };
 

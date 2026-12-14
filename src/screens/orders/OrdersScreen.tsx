@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -15,6 +14,7 @@ import {
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
+import { confirmDestructive } from '../../core/utils/confirmAlert';
 import { parsePesoToCentavos } from '../../domain/money';
 import { formatCentavos } from '../../domain/services/CartService';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
@@ -285,32 +285,26 @@ export function OrdersScreen() {
 
   const confirmDeleteExpense = () => {
     if (!editingExpense) return;
-    Alert.alert(
+    confirmDestructive(
       'Delete Expense?',
       `Remove "${editingExpense.description}" from register expenses?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setSavingExpense(true);
-            setExpenseError(null);
-            try {
-              await repo.deleteExpense(editingExpense.id);
-              setExpenseOpen(false);
-              setEditingExpense(null);
-              setExpenseAmt('');
-              setExpenseDesc('');
-              await loadOrders();
-            } catch (e) {
-              setExpenseError(normalizeError(e).userMessage);
-            } finally {
-              setSavingExpense(false);
-            }
-          },
-        },
-      ]
+      'Delete',
+      async () => {
+        setSavingExpense(true);
+        setExpenseError(null);
+        try {
+          await repo.deleteExpense(editingExpense.id);
+          setExpenseOpen(false);
+          setEditingExpense(null);
+          setExpenseAmt('');
+          setExpenseDesc('');
+          await loadOrders();
+        } catch (e) {
+          setExpenseError(normalizeError(e).userMessage);
+        } finally {
+          setSavingExpense(false);
+        }
+      }
     );
   };
 
@@ -338,28 +332,22 @@ export function OrdersScreen() {
 
   const confirmRefund = (order: OrderSummary, itemIds?: string[]) => {
     const isPartial = Boolean(itemIds && itemIds.length > 0);
-    Alert.alert(
+    confirmDestructive(
       isPartial
         ? `Refund ${itemIds!.length} item(s) from Receipt #${order.receiptNo}?`
         : `Refund entire Receipt #${order.receiptNo}?`,
       'This will restore the refunded item ingredients to branch stock.',
-      [
-        { text: 'Keep', style: 'cancel' },
-        {
-          text: 'Refund',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Admin refund', itemIds);
-              setSelectedOrder(null);
-              setRefundSelectedIds(new Set());
-              await loadOrders();
-            } catch (e) {
-              setErrorMsg(normalizeError(e).userMessage);
-            }
-          },
-        },
-      ]
+      'Refund',
+      async () => {
+        try {
+          await mgmtRepo.cancelOrRefundOrder(order.id, 'refund', 'Admin refund', itemIds);
+          setSelectedOrder(null);
+          setRefundSelectedIds(new Set());
+          await loadOrders();
+        } catch (e) {
+          setErrorMsg(normalizeError(e).userMessage);
+        }
+      }
     );
   };
 
