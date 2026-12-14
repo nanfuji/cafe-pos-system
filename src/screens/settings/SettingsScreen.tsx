@@ -45,6 +45,7 @@ export function SettingsScreen() {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   // New Business modal
+  const [modifyBizOpen, setModifyBizOpen] = useState(false);
   const [bizOpen, setBizOpen] = useState(false);
   const [bizName, setBizName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -274,8 +275,8 @@ export function SettingsScreen() {
           <Card style={styles.section}>
             <View style={styles.rowBetween}>
               <Text style={styles.label}>Business</Text>
-              <Pressable onPress={() => { setModalError(null); setBizOpen(true); }}>
-                <Text style={styles.link}>+ New Cafe</Text>
+              <Pressable onPress={() => { setModalError(null); setModifyBizOpen(true); }}>
+                <Text style={styles.link}>Modify</Text>
               </Pressable>
             </View>
             <View style={styles.chips}>
@@ -327,19 +328,45 @@ export function SettingsScreen() {
         ) : null}
 
         <Button label="Sign Out" variant="danger" onPress={signOut} />
-
-        {canManageBusiness ? (
-          <Pressable
-            onPress={confirmDeleteCafe}
-            disabled={busy}
-            style={{ alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 12 }}
-          >
-            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.danger }}>
-              Delete Cafe ({activeContext?.business.name ?? ''})
-            </Text>
-          </Pressable>
-        ) : null}
       </ScrollView>
+
+      {/* Modify Business Modal (Add Business / Delete Business) */}
+      <Modal visible={modifyBizOpen} animationType="slide" transparent>
+        <View style={styles.backdrop}>
+          <Card style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Modify Business</Text>
+            <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>
+              Active: {activeContext?.business.name ?? '—'}
+            </Text>
+            <View style={{ gap: theme.spacing.sm }}>
+              <Button
+                label="Add Business"
+                onPress={() => {
+                  setModifyBizOpen(false);
+                  setModalError(null);
+                  setBizOpen(true);
+                }}
+              />
+              {canManageBusiness ? (
+                <Button
+                  label="Delete Business"
+                  variant="danger"
+                  onPress={() => {
+                    setModifyBizOpen(false);
+                    confirmDeleteCafe();
+                  }}
+                  disabled={busy}
+                />
+              ) : null}
+              <Button
+                label="Close"
+                variant="ghost"
+                onPress={() => setModifyBizOpen(false)}
+              />
+            </View>
+          </Card>
+        </View>
+      </Modal>
 
       {/* New Business Modal */}
       <Modal visible={bizOpen} animationType="slide" transparent>
