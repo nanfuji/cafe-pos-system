@@ -67,9 +67,13 @@ export function LoginScreen() {
     <Screen>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
       >
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={styles.container}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           <View style={styles.cardWrap}>
             <Image
               source={require('../../../assets/logos/astro-orange-on-white.png')}
@@ -172,8 +176,8 @@ const styles = StyleSheet.create({
     maxWidth: 420,
   },
   logo: {
-    width: 150,
-    height: 84,
+    width: 140,
+    height: 60,
     alignSelf: 'center',
     borderRadius: 16,
     marginBottom: theme.spacing.xs,
@@ -183,7 +187,7 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     textAlign: 'center',
     marginTop: theme.spacing.xs,
-    marginBottom: theme.spacing.xl,
+    marginBottom: theme.spacing.md,
   },
   links: {
     marginTop: theme.spacing.sm,
