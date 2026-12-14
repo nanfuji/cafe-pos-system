@@ -275,9 +275,11 @@ export function SettingsScreen() {
           <Card style={styles.section}>
             <View style={styles.rowBetween}>
               <Text style={styles.label}>Business</Text>
-              <Pressable onPress={() => { setModalError(null); setModifyBizOpen(true); }}>
-                <Text style={styles.link}>Modify</Text>
-              </Pressable>
+              {activeContext?.roleKey === 'owner' || activeContext?.roleKey === 'admin' ? (
+                <Pressable onPress={() => { setModalError(null); setModifyBizOpen(true); }}>
+                  <Text style={styles.link}>Modify</Text>
+                </Pressable>
+              ) : null}
             </View>
             <View style={styles.chips}>
               {contexts.map((c) => {
