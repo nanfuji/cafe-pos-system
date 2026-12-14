@@ -14,6 +14,7 @@ import { OrdersScreen } from './src/screens/orders/OrdersScreen';
 import { PosScreen } from './src/screens/pos/PosScreen';
 import { ProductsScreen } from './src/screens/products/ProductsScreen';
 import { SettingsScreen } from './src/screens/settings/SettingsScreen';
+import { ShiftLogsScreen } from './src/screens/shifts/ShiftLogsScreen';
 import { theme } from './src/theme/tokens';
 
 const Tab = createBottomTabNavigator();
@@ -106,6 +107,7 @@ function RootNavigator() {
       {hasPermission('products.manage') ? (
         <Tab.Screen name="Products" component={ProductsScreen} />
       ) : null}
+      <Tab.Screen name="Hours" component={ShiftLogsScreen} />
       <Tab.Screen name="Settings" component={SettingsScreen} />
     </Tab.Navigator>
   );

@@ -918,7 +918,13 @@ export function PosScreen() {
                     value={refInput}
                     onChangeText={setRefInput}
                     maxLength={64}
-                    placeholder="e.g. GCash ref #123456"
+                    placeholder={
+                      payMethod === 'maya'
+                        ? 'e.g. Maya ref #123456'
+                        : payMethod === 'gcash'
+                        ? 'e.g. GCash ref #123456'
+                        : 'e.g. Card ref #123456'
+                    }
                   />
                 </View>
               )}

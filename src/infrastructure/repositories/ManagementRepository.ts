@@ -47,6 +47,14 @@ export interface BusinessMemberItem {
   isActive: boolean;
 }
 
+export interface ShiftLogItem {
+  id: string;
+  userId: string;
+  fullName: string;
+  clockInAt: string;
+  clockOutAt: string | null;
+}
+
 export class SupabaseManagementRepository {
   constructor(private readonly db: SupabaseClient) {}
 
@@ -205,5 +213,76 @@ export class SupabaseManagementRepository {
       p_is_active: input.isActive,
     });
     if (error) throw normalizeError(error);
+  }
+
+  async removeMember(businessId: string, memberId: string): Promise<void> {
+    const { error } = await this.db.rpc('remove_business_member', {
+      p_business: businessId,
+      p_member_id: memberId,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async deleteBusiness(businessId: string): Promise<void> {
+    const { error } = await this.db.rpc('delete_business', {
+      p_business: businessId,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async clockInShift(businessId: string, branchId: string): Promise<void> {
+    const { error } = await this.db.rpc('clock_in_shift', {
+      p_business: businessId,
+      p_branch: branchId,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async clockOutShift(businessId: string): Promise<void> {
+    const { error } = await this.db.rpc('clock_out_shift', {
+      p_business: businessId,
+    });
+    if (error) throw normalizeError(error);
+  }
+
+  async fetchShiftLogs(
+    businessId: string,
+    options: { startIso?: string; endIso?: string } = {}
+  ): Promise<ShiftLogItem[]> {
+    let query = this.db
+      .from('employee_shifts')
+      .select('id, user_id, clock_in_at, clock_out_at')
+      .eq('business_id', businessId)
+      .order('clock_in_at', { ascending: false })
+      .limit(200);
+
+    if (options.startIso) query = query.gte('clock_in_at', options.startIso);
+    if (options.endIso) query = query.lt('clock_in_at', options.endIso);
+
+    const { data, error } = await query;
+    if (error) throw normalizeError(error);
+
+    const userIds = Array.from(new Set((data ?? []).map((s) => String(s.user_id))));
+    const nameMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      const { data: profiles } = await this.db
+        .from('profiles')
+        .select('id, full_name')
+        .in('id', userIds);
+      for (const p of profiles ?? []) {
+        if (p.full_name) nameMap.set(String(p.id), String(p.full_name));
+      }
+    }
+
+    return (data ?? []).map((s) => {
+      const uid = String(s.user_id);
+      return {
+        id: String(s.id),
+        userId: uid,
+        fullName: nameMap.get(uid) ?? uid.slice(0, 8),
+        clockInAt: String(s.clock_in_at),
+        clockOutAt: s.clock_out_at ? String(s.clock_out_at) : null,
+      };
+    });
   }
 }

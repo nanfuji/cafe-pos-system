@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -60,6 +61,7 @@ export function SettingsScreen() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRoleId, setInviteRoleId] = useState('');
+  const [managingMember, setManagingMember] = useState<BusinessMemberItem | null>(null);
 
   const loadTeam = useCallback(async () => {
     if (!activeContext || !canManageEmployees) {
@@ -164,6 +166,7 @@ export function SettingsScreen() {
   const toggleMemberActive = async (m: BusinessMemberItem) => {
     if (!activeContext) return;
     setErrorMsg(null);
+    setBusy(true);
     try {
       await repo.updateMember({
         businessId: activeContext.business.id,
@@ -172,10 +175,72 @@ export function SettingsScreen() {
         branchIds: m.branchIds,
         isActive: !m.isActive,
       });
+      setManagingMember(null);
       await loadTeam();
+      setInfoMsg(m.isActive ? `${m.fullName} deactivated.` : `${m.fullName} activated.`);
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const confirmDeleteMember = (m: BusinessMemberItem) => {
+    if (!activeContext) return;
+    Alert.alert(
+      `Delete ${m.fullName}?`,
+      'This permanently removes this account from this cafe.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Account',
+          style: 'destructive',
+          onPress: async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              await repo.removeMember(activeContext.business.id, m.id);
+              setManagingMember(null);
+              await loadTeam();
+              setInfoMsg(`${m.fullName} removed.`);
+            } catch (e) {
+              setErrorMsg(normalizeError(e).userMessage);
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const confirmDeleteCafe = () => {
+    if (!activeContext) return;
+    const cafeName = activeContext.business.name;
+    Alert.alert(
+      `Delete "${cafeName}"?`,
+      'This will delete this cafe and all of its menu, inventory, and team access. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Cafe',
+          style: 'destructive',
+          onPress: async () => {
+            setBusy(true);
+            setErrorMsg(null);
+            try {
+              await repo.deleteBusiness(activeContext.business.id);
+              await refreshContexts();
+              setInfoMsg(`"${cafeName}" deleted.`);
+            } catch (e) {
+              setErrorMsg(normalizeError(e).userMessage);
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -227,7 +292,15 @@ export function SettingsScreen() {
               })}
             </View>
             {canManageBusiness ? (
-              <Button label="Tax & Currency Settings" variant="secondary" onPress={openTaxModal} />
+              <View style={{ gap: theme.spacing.sm }}>
+                <Button label="Tax & Currency Settings" variant="secondary" onPress={openTaxModal} />
+                <Button
+                  label={`Delete Cafe (${activeContext?.business.name ?? ''})`}
+                  variant="danger"
+                  onPress={confirmDeleteCafe}
+                  disabled={busy}
+                />
+              </View>
             ) : null}
           </Card>
         ) : null}
@@ -249,9 +322,9 @@ export function SettingsScreen() {
                   </Text>
                 </View>
                 <Button
-                  label={m.isActive ? 'Deactivate' : 'Activate'}
+                  label="Manage"
                   variant="secondary"
-                  onPress={() => toggleMemberActive(m)}
+                  onPress={() => setManagingMember(m)}
                 />
               </View>
             ))}
@@ -344,6 +417,37 @@ export function SettingsScreen() {
             </ScrollView>
           </Card>
         </KeyboardAvoidingView>
+      </Modal>
+      {/* Manage Team Member Modal */}
+      <Modal visible={Boolean(managingMember)} animationType="slide" transparent>
+        <View style={styles.backdrop}>
+          <Card style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Manage · {managingMember?.fullName}</Text>
+            <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>
+              {managingMember?.roleName} · {managingMember?.isActive ? 'Active' : 'Inactive'}
+            </Text>
+            <View style={{ gap: theme.spacing.sm }}>
+              <Button
+                label={managingMember?.isActive ? 'Deactivate Account' : 'Activate Account'}
+                variant="secondary"
+                onPress={() => managingMember && toggleMemberActive(managingMember)}
+                loading={busy}
+              />
+              <Button
+                label="Delete Account"
+                variant="danger"
+                onPress={() => managingMember && confirmDeleteMember(managingMember)}
+                disabled={busy}
+              />
+              <Button
+                label="Close"
+                variant="ghost"
+                onPress={() => setManagingMember(null)}
+                disabled={busy}
+              />
+            </View>
+          </Card>
+        </View>
       </Modal>
     </Screen>
   );

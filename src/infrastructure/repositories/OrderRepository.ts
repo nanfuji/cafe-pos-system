@@ -304,6 +304,13 @@ export class SupabaseOrderRepository implements IOrderRepository {
     if (error) throw normalizeError(error);
   }
 
+  async deleteExpense(expenseId: string): Promise<void> {
+    const { error } = await this.db.rpc('delete_register_expense', {
+      p_expense_id: expenseId,
+    });
+    if (error) throw normalizeError(error);
+  }
+
   async setPettyCash(
     branchId: string,
     shiftDate: string,

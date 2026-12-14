@@ -279,6 +279,37 @@ export function OrdersScreen() {
     }
   };
 
+  const confirmDeleteExpense = () => {
+    if (!editingExpense) return;
+    Alert.alert(
+      'Delete Expense?',
+      `Remove "${editingExpense.description}" from register expenses?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setSavingExpense(true);
+            setExpenseError(null);
+            try {
+              await repo.deleteExpense(editingExpense.id);
+              setExpenseOpen(false);
+              setEditingExpense(null);
+              setExpenseAmt('');
+              setExpenseDesc('');
+              await loadOrders();
+            } catch (e) {
+              setExpenseError(normalizeError(e).userMessage);
+            } finally {
+              setSavingExpense(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const openOrderDetail = async (orderId: string) => {
     setLoadingDetail(true);
     try {
@@ -411,7 +442,7 @@ export function OrdersScreen() {
                   Register Tally
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
-                  {canProcessPayments && dateFilter !== 'all' ? (
+                  {canProcessPayments && dateFilter === 'today' ? (
                     <Pressable
                       onPress={() => {
                         setEditingExpense(null);
@@ -701,6 +732,16 @@ export function OrdersScreen() {
                   style={{ flex: 1 }}
                 />
               </View>
+              {editingExpense ? (
+                <View style={{ marginTop: theme.spacing.sm }}>
+                  <Button
+                    label="Delete Expense"
+                    variant="danger"
+                    onPress={confirmDeleteExpense}
+                    disabled={savingExpense}
+                  />
+                </View>
+              ) : null}
             </ScrollView>
           </Card>
         </KeyboardAvoidingView>

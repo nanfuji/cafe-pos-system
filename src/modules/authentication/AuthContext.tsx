@@ -3,6 +3,7 @@ import { Session } from '@supabase/supabase-js';
 import { AppError, normalizeError } from '../../core/errors/AppError';
 import { Branch, MemberContext } from '../../domain/entities/types';
 import { IAuthRepository, SupabaseAuthRepository } from '../../infrastructure/repositories/AuthRepository';
+import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 
 interface AuthState {
@@ -103,6 +104,15 @@ export function AuthProvider({
     );
   }, [activeContext, selectedBranchId]);
 
+  const mgmtRepo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
+
+  useEffect(() => {
+    if (!session?.user.id || !activeContext || !activeBranch) return;
+    mgmtRepo.clockInShift(activeContext.business.id, activeBranch.id).catch(() => {
+      // Best-effort shift clock-in; ignore if offline
+    });
+  }, [session?.user.id, activeContext?.business.id, activeBranch?.id, mgmtRepo]);
+
   const hasPermission = useCallback(
     (code: string) => Boolean(activeContext?.permissions.has(code)),
     [activeContext]
@@ -122,6 +132,9 @@ export function AuthProvider({
 
   const signOut = useCallback(async () => {
     try {
+      if (activeContext) {
+        await mgmtRepo.clockOutShift(activeContext.business.id).catch(() => {});
+      }
       await repo.signOut();
     } finally {
       setSession(null);
@@ -129,7 +142,7 @@ export function AuthProvider({
       setSelectedBusinessId(null);
       setSelectedBranchId(null);
     }
-  }, [repo]);
+  }, [repo, activeContext, mgmtRepo]);
 
   const resetPassword = useCallback(
     async (email: string) => {
