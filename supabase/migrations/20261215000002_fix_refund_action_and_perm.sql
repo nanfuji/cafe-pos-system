@@ -110,9 +110,6 @@ begin
     update public.orders set status = v_new_status where id = v_ord.id;
   end if;
 
-  if v_new_status = 'refunded' then
-    update public.payments set verification = 'refunded' where order_id = v_ord.id;
-  end if;
   insert into public.refunds(order_id, business_id, amount, reason, actor_id)
     values (v_ord.id, v_ord.business_id, v_refund_amt, left(p_reason, 200), v_uid);
   insert into public.audit_logs(business_id, branch_id, actor_id, action, table_name, record_id, old_values, new_values)
