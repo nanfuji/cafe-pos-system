@@ -8,13 +8,17 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "test": "jest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:web": "expo export --platform web && node scripts/patch-web-pwa.mjs",
+    "deploy": "npx expo export -p web && wrangler deploy",
+    "preview": "npx expo export -p web && wrangler dev"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
     "jest": "~30.5.2",
     "ts-jest": "^29.2.5",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
