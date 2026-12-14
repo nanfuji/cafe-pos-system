@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import * as Updates from 'expo-updates';
 import { NavigationContainer } from '@react-navigation/native';
 import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -115,6 +116,28 @@ function RootNavigator() {
 
 export default function App() {
   const [splashDone, setSplashDone] = useState(false);
+
+  useEffect(() => {
+    if (__DEV__ || !Updates.isEnabled) return;
+    (async () => {
+      try {
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable) {
+          await Updates.fetchUpdateAsync();
+          Alert.alert(
+            'Update Ready',
+            'A new version of Astro POS has been downloaded. Restart now to apply?',
+            [
+              { text: 'Later', style: 'cancel' },
+              { text: 'Restart', onPress: () => void Updates.reloadAsync() },
+            ]
+          );
+        }
+      } catch {
+        // Ignore update check failures when offline
+      }
+    })();
+  }, []);
 
   return (
     <SafeAreaProvider>

@@ -3,6 +3,9 @@
     "name": "Astro POS",
     "slug": "cafe-pos",
     "version": "0.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "orientation": "default",
     "userInterfaceStyle": "light",
     "icon": "./assets/logos/astro-white-on-black.png",
@@ -16,12 +19,14 @@
       "bundleIdentifier": "com.cafepos.app"
     },
     "android": {
-      "package": "com.cafepos.app"
+      "package": "com.cafepos.app",
+      "versionCode": 1
     },
     "plugins": [
       "expo-secure-store",
       "expo-status-bar",
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-updates"
     ]
   }
 }
