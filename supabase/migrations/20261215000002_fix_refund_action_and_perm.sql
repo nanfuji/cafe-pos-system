@@ -110,8 +110,6 @@ begin
     update public.orders set status = v_new_status where id = v_ord.id;
   end if;
 
-  insert into public.refunds(order_id, business_id, amount, reason, actor_id)
-    values (v_ord.id, v_ord.business_id, v_refund_amt, left(p_reason, 200), v_uid);
   insert into public.audit_logs(business_id, branch_id, actor_id, action, table_name, record_id, old_values, new_values)
     values (v_ord.business_id, v_ord.branch_id, v_uid, 'order.' || v_action, 'orders', v_ord.id::text,
             jsonb_build_object('status', v_ord.status),
