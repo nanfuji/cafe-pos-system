@@ -80,6 +80,9 @@ export interface Product {
   price: Centavos;
   imagePath: string | null;
   isAvailable: boolean;
+  allowSweetness?: boolean;
+  allowSubstitute?: boolean;
+  allowAddons?: boolean;
   optionGroups: OptionGroup[];
 }
 

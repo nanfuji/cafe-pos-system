@@ -25,6 +25,9 @@ export interface SaveProductWithOptionsInput {
   substituteQty?: number | null;
   isAvailable: boolean;
   hasHotIced: boolean;
+  allowSweetness?: boolean;
+  allowSubstitute?: boolean;
+  allowAddons?: boolean;
   addons: Array<{ name: string; priceDelta: Centavos }>;
   recipe: RecipeLine[];
 }
@@ -51,7 +54,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .order('name'),
       this.db
         .from('products')
-        .select('id, category_id, name, price, image_path, is_available')
+        .select('id, category_id, name, price, image_path, is_available, allow_sweetness, allow_substitute, allow_addons')
         .eq('business_id', businessId)
         .is('archived_at', null)
         .order('name'),
@@ -136,6 +139,9 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         price: Number(p.price),
         imagePath: (p.image_path as string | null) ?? null,
         isAvailable: Boolean(p.is_available),
+        allowSweetness: Boolean(p.allow_sweetness),
+        allowSubstitute: Boolean(p.allow_substitute),
+        allowAddons: Boolean(p.allow_addons),
         optionGroups: groupsByProduct.get(pid) ?? [],
       };
     });
@@ -217,6 +223,9 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       p_cost: input.cost,
       p_recipe: input.recipe.map((r) => ({ ingredient_id: r.ingredientId, quantity: r.quantity })),
       p_substitute_qty: input.substituteQty ?? null,
+      p_allow_sweetness: input.allowSweetness ?? false,
+      p_allow_substitute: input.allowSubstitute ?? false,
+      p_allow_addons: input.allowAddons ?? false,
     });
     if (error) throw normalizeError(error);
     return String(data);

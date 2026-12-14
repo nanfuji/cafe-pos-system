@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -49,6 +50,9 @@ export function ProductsScreen() {
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [hasHotIced, setHasHotIced] = useState(false);
+  const [allowSweetness, setAllowSweetness] = useState(false);
+  const [allowSubstitute, setAllowSubstitute] = useState(false);
+  const [allowAddons, setAllowAddons] = useState(false);
   const [recipeRows, setRecipeRows] = useState<Array<{ ingredientId: string; qtyInput: string }>>([]);
   const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -89,6 +93,9 @@ export function ProductsScreen() {
     setSelectedCatId(categories[0]?.id ?? NEW_CAT_SENTINEL);
     setNewCategoryName('');
     setHasHotIced(false);
+    setAllowSweetness(false);
+    setAllowSubstitute(false);
+    setAllowAddons(false);
     setRecipeRows([]);
     setIsAvailable(true);
     setFormError(null);
@@ -105,6 +112,9 @@ export function ProductsScreen() {
     setNewCategoryName('');
     const servingGrp = product.optionGroups.find((g) => g.name === 'Serving');
     setHasHotIced(Boolean(servingGrp));
+    setAllowSweetness(Boolean(product.allowSweetness));
+    setAllowSubstitute(Boolean(product.allowSubstitute));
+    setAllowAddons(Boolean(product.allowAddons));
     setRecipeRows([]);
     setIsAvailable(product.isAvailable);
     setFormError(null);
@@ -189,6 +199,9 @@ export function ProductsScreen() {
         cost: costCentavos,
         isAvailable,
         hasHotIced,
+        allowSweetness,
+        allowSubstitute,
+        allowAddons,
         addons: [],
         recipe: parsedRecipe,
       });
@@ -201,14 +214,31 @@ export function ProductsScreen() {
     }
   };
 
-  const handleArchive = async (product: Product) => {
+  const confirmDeleteProduct = (product: Product) => {
     if (!activeContext) return;
-    try {
-      await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
-      await load();
-    } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
-    }
+    Alert.alert(
+      `Delete ${product.name}?`,
+      'This removes the product from the menu while preserving historical order records.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setBusy(true);
+            try {
+              await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
+              setModalOpen(false);
+              await load();
+            } catch (e) {
+              setFormError(normalizeError(e).userMessage);
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const categoryNameById = useMemo(() => {
@@ -262,10 +292,7 @@ export function ProductsScreen() {
                 <Text style={styles.prodPrice}>{formatCentavos(item.price, currency)}</Text>
               </View>
               {canManage ? (
-                <View style={styles.btnGroup}>
-                  <Button label="Edit" variant="secondary" onPress={() => void openEditModal(item)} />
-                  <Button label="Archive" variant="secondary" onPress={() => handleArchive(item)} />
-                </View>
+                <Button label="Edit" variant="secondary" onPress={() => void openEditModal(item)} />
               ) : null}
             </View>
           </Card>
@@ -279,9 +306,18 @@ export function ProductsScreen() {
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>
-                {editingProduct ? 'Edit Product' : 'New Product'}
-              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
+                <Text style={[styles.modalTitle, { marginBottom: 0 }]}>
+                  {editingProduct ? 'Edit Product' : 'New Product'}
+                </Text>
+                {editingProduct ? (
+                  <Pressable onPress={() => confirmDeleteProduct(editingProduct)} disabled={busy}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.danger }}>
+                      Delete
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
               {formError ? <Banner message={formError} tone="danger" /> : null}
 
               <TextField
@@ -354,6 +390,18 @@ export function ProductsScreen() {
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>Hot / Iced Sub-Category</Text>
                 <Switch value={hasHotIced} onValueChange={setHasHotIced} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Enable Sweetness Options</Text>
+                <Switch value={allowSweetness} onValueChange={setAllowSweetness} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Enable Milk / Substitute Options</Text>
+                <Switch value={allowSubstitute} onValueChange={setAllowSubstitute} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Enable Extras / Add-ons</Text>
+                <Switch value={allowAddons} onValueChange={setAllowAddons} />
               </View>
 
               {/* Drink Composition / Recipe Ingredients */}

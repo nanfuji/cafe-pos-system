@@ -262,7 +262,12 @@ export function PosScreen() {
 
   const handleProductPress = (product: Product) => {
     if (!product.isAvailable) return;
-    if (product.optionGroups.length === 0 && substitutes.length === 0 && addons.length === 0) {
+    const hasCustomOptions =
+      product.optionGroups.length > 0 ||
+      Boolean(product.allowSweetness) ||
+      (Boolean(product.allowSubstitute) && substitutes.length > 0) ||
+      (Boolean(product.allowAddons) && addons.length > 0);
+    if (!hasCustomOptions) {
       cart.addItem(product, [], 1);
       bumpCart();
       return;
@@ -728,24 +733,26 @@ export function PosScreen() {
                 </View>
               ) : null}
 
-              <View style={{ marginBottom: theme.spacing.md }}>
-                <Text style={styles.groupTitle}>Sweetness</Text>
-                <View style={styles.choiceWrap}>
-                  {(['Normal Sweet', 'Less Sweet'] as const).map((lvl) => (
-                    <Pressable
-                      key={lvl}
-                      onPress={() => setSweetLevel(lvl)}
-                      style={[styles.chip, sweetLevel === lvl && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, sweetLevel === lvl && styles.chipTextActive]}>
-                        {lvl}
-                      </Text>
-                    </Pressable>
-                  ))}
+              {customizing?.allowSweetness ? (
+                <View style={{ marginBottom: theme.spacing.md }}>
+                  <Text style={styles.groupTitle}>Sweetness</Text>
+                  <View style={styles.choiceWrap}>
+                    {(['Normal Sweet', 'Less Sweet'] as const).map((lvl) => (
+                      <Pressable
+                        key={lvl}
+                        onPress={() => setSweetLevel(lvl)}
+                        style={[styles.chip, sweetLevel === lvl && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, sweetLevel === lvl && styles.chipTextActive]}>
+                          {lvl}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
                 </View>
-              </View>
+              ) : null}
 
-              {substitutes.length > 0 ? (
+              {customizing?.allowSubstitute && substitutes.length > 0 ? (
                 <View style={{ marginBottom: theme.spacing.md }}>
                   <Text style={styles.groupTitle}>Milk / Substitute</Text>
                   <View style={styles.choiceWrap}>
@@ -775,7 +782,7 @@ export function PosScreen() {
                 </View>
               ) : null}
 
-              {addons.length > 0 ? (
+              {customizing?.allowAddons && addons.length > 0 ? (
                 <View style={{ marginBottom: theme.spacing.md }}>
                   <Text style={styles.groupTitle}>Extras / Add-ons</Text>
                   <View style={styles.choiceWrap}>
