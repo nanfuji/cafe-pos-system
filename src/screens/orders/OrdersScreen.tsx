@@ -53,12 +53,10 @@ function getDayWindow(
 ): {
   startIso?: string;
   endIso?: string;
-  shiftDate: string;
+  shiftDate?: string;
 } | null {
-  const todayStr = getTodayYmd();
-
   if (filter === 'all') {
-    return { shiftDate: todayStr };
+    return { shiftDate: undefined };
   }
 
   if (filter === 'custom') {
@@ -230,8 +228,8 @@ export function OrdersScreen() {
     setPettyError(null);
     try {
       const win = getDayWindow(dateFilter, customDate);
-      if (!win) {
-        setPettyError('Select a valid date.');
+      if (!win?.shiftDate) {
+        setPettyError('Select a specific date.');
         setSavingPetty(false);
         return;
       }
@@ -260,8 +258,8 @@ export function OrdersScreen() {
     setExpenseError(null);
     try {
       const win = getDayWindow(dateFilter, customDate);
-      if (!win) {
-        setExpenseError('Select a valid date.');
+      if (!win?.shiftDate) {
+        setExpenseError('Select a specific date.');
         setSavingExpense(false);
         return;
       }

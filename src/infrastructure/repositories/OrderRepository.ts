@@ -97,7 +97,7 @@ export interface IOrderRepository {
     branchId: string,
     startIso: string,
     endIso: string,
-    shiftDate: string
+    shiftDate?: string
   ): Promise<RegisterSummary>;
   setPettyCash(branchId: string, shiftDate: string, amount: Centavos, note?: string): Promise<void>;
 }
@@ -243,13 +243,13 @@ export class SupabaseOrderRepository implements IOrderRepository {
     branchId: string,
     startIso: string,
     endIso: string,
-    shiftDate: string
+    shiftDate?: string
   ): Promise<RegisterSummary> {
     const { data, error } = await this.db.rpc('get_register_summary', {
       p_branch: branchId,
       p_start: startIso,
       p_end: endIso,
-      p_shift_date: shiftDate,
+      p_shift_date: shiftDate ?? null,
     });
     if (error) throw normalizeError(error);
     const row = data as Record<string, unknown>;
@@ -264,13 +264,20 @@ export class SupabaseOrderRepository implements IOrderRepository {
     };
   }
 
-  async fetchExpenses(branchId: string, shiftDate: string): Promise<RegisterExpenseItem[]> {
-    const { data, error } = await this.db
+  async fetchExpenses(branchId: string, shiftDate?: string): Promise<RegisterExpenseItem[]> {
+    let query = this.db
       .from('register_expenses')
       .select('id, amount, description, created_at')
-      .eq('branch_id', branchId)
-      .eq('shift_date', shiftDate)
-      .order('created_at', { ascending: false });
+      .eq('branch_id', branchId);
+
+    if (shiftDate) {
+      query = query.eq('shift_date', shiftDate);
+    }
+
+    const { data, error } = await query
+      .order('shift_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (error) throw normalizeError(error);
     return (data ?? []).map((e) => ({
       id: String(e.id),
