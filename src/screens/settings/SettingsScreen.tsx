@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -81,9 +82,11 @@ export function SettingsScreen() {
     }
   }, [activeContext, canManageEmployees, inviteRoleId, repo]);
 
-  useEffect(() => {
-    void loadTeam();
-  }, [loadTeam]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadTeam();
+    }, [loadTeam])
+  );
 
   const openTaxModal = () => {
     if (!activeContext) return;
@@ -292,15 +295,7 @@ export function SettingsScreen() {
               })}
             </View>
             {canManageBusiness ? (
-              <View style={{ gap: theme.spacing.sm }}>
-                <Button label="Tax & Currency Settings" variant="secondary" onPress={openTaxModal} />
-                <Button
-                  label={`Delete Cafe (${activeContext?.business.name ?? ''})`}
-                  variant="danger"
-                  onPress={confirmDeleteCafe}
-                  disabled={busy}
-                />
-              </View>
+              <Button label="Tax & Currency Settings" variant="secondary" onPress={openTaxModal} />
             ) : null}
           </Card>
         ) : null}
@@ -332,6 +327,18 @@ export function SettingsScreen() {
         ) : null}
 
         <Button label="Sign Out" variant="danger" onPress={signOut} />
+
+        {canManageBusiness ? (
+          <Pressable
+            onPress={confirmDeleteCafe}
+            disabled={busy}
+            style={{ alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 12 }}
+          >
+            <Text style={{ fontSize: 12, fontWeight: '600', color: theme.colors.danger }}>
+              Delete Cafe ({activeContext?.business.name ?? ''})
+            </Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       {/* New Business Modal */}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -186,10 +187,12 @@ export function PosScreen() {
     }
   }, [activeContext, catalogRepo]);
 
-  useEffect(() => {
-    void loadCatalog();
-    void refreshPending();
-  }, [loadCatalog, refreshPending]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadCatalog();
+      void refreshPending();
+    }, [loadCatalog, refreshPending])
+  );
 
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {

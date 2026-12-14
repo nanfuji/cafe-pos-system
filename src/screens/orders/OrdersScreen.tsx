@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Alert,
   FlatList,
@@ -172,9 +173,11 @@ export function OrdersScreen() {
     }
   }, [activeBranch, activeContext, dateFilter, customDate, sortAsc, repo]);
 
-  useEffect(() => {
-    void loadOrders();
-  }, [loadOrders]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadOrders();
+    }, [loadOrders])
+  );
 
   const syncPending = async () => {
     if (!activeContext || !activeBranch || syncing) return;
@@ -442,7 +445,7 @@ export function OrdersScreen() {
                   Register Tally
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
-                  {canProcessPayments && dateFilter === 'today' ? (
+                  {canProcessPayments && dateFilter !== 'all' && (dateFilter === 'today' || canManageOrders) ? (
                     <Pressable
                       onPress={() => {
                         setEditingExpense(null);
@@ -700,9 +703,18 @@ export function OrdersScreen() {
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>
-                {editingExpense ? 'Edit Register Expense' : 'Add Register Expense'}
-              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
+                <Text style={[styles.modalTitle, { marginBottom: 0 }]}>
+                  {editingExpense ? 'Edit Register Expense' : 'Add Register Expense'}
+                </Text>
+                {editingExpense ? (
+                  <Pressable onPress={confirmDeleteExpense} disabled={savingExpense}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.colors.danger }}>
+                      Delete
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
               {expenseError ? <Banner message={expenseError} tone="danger" /> : null}
               <TextField
                 label={`Amount (${currency})`}
@@ -732,16 +744,6 @@ export function OrdersScreen() {
                   style={{ flex: 1 }}
                 />
               </View>
-              {editingExpense ? (
-                <View style={{ marginTop: theme.spacing.sm }}>
-                  <Button
-                    label="Delete Expense"
-                    variant="danger"
-                    onPress={confirmDeleteExpense}
-                    disabled={savingExpense}
-                  />
-                </View>
-              ) : null}
             </ScrollView>
           </Card>
         </KeyboardAvoidingView>

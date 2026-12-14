@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen } from '../../components/ui';
@@ -92,9 +93,11 @@ export function DashboardScreen() {
     }
   }, [activeBranch, range, customFrom, customTo, repo]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const currency = activeContext?.business.currency ?? 'PHP';
   const maxTrend = useMemo(

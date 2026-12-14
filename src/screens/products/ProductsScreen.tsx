@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -74,9 +75,11 @@ export function ProductsScreen() {
     }
   }, [activeContext, activeBranch, repo, invRepo]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const openCreateModal = () => {
     setEditingProduct(null);

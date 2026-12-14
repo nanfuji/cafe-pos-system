@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Alert,
   FlatList,
@@ -148,9 +149,11 @@ export function InventoryScreen() {
     }
   }, [activeContext, activeBranch, movFilter, customDate, sortAsc, repo]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const openManageModal = (item: IngredientStock) => {
     setManaging(item);

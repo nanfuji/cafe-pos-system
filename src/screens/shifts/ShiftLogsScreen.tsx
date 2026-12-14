@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen } from '../../components/ui';
@@ -87,9 +88,11 @@ export function ShiftLogsScreen() {
     }
   }, [activeContext, dateFilter, customDate, repo]);
 
-  useEffect(() => {
-    void loadShifts();
-  }, [loadShifts]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadShifts();
+    }, [loadShifts])
+  );
 
   const totalMinutes = useMemo(() => {
     return shifts.reduce((sum, s) => {
