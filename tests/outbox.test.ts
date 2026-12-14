@@ -1,10 +1,10 @@
 import { canQueueOffline } from '../src/domain/services/OutboxPolicy';
 
 describe('OutboxPolicy', () => {
-  it('allows only cash orders to be queued offline', () => {
+  it('allows cash and manually verified electronic/card orders to be queued offline', () => {
     expect(canQueueOffline('cash')).toBe(true);
-    expect(canQueueOffline('gcash')).toBe(false);
-    expect(canQueueOffline('maya')).toBe(false);
-    expect(canQueueOffline('card_external')).toBe(false);
+    expect(canQueueOffline('gcash')).toBe(true);
+    expect(canQueueOffline('maya')).toBe(true);
+    expect(canQueueOffline('card_external')).toBe(true);
   });
 });

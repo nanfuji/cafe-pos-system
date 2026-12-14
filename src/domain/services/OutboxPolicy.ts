@@ -3,9 +3,9 @@ import { PaymentMethod } from '../entities/types';
 export type OutboxStatus = 'local' | 'syncing' | 'failed';
 
 /**
- * Only cash payments may be queued offline. Electronic or external-terminal
- * tenders require live connectivity and must never be marked paid offline.
+ * Cash and manually-verified electronic/card payments (confirmed via SMS/terminal
+ * by staff) may be queued offline and synced when connectivity returns.
  */
 export function canQueueOffline(method: PaymentMethod): boolean {
-  return method === 'cash';
+  return method === 'cash' || method === 'gcash' || method === 'maya' || method === 'card_external';
 }

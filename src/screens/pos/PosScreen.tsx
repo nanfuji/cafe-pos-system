@@ -178,7 +178,7 @@ export function PosScreen() {
     } catch (e) {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR' && hasCached) {
-        setOfflineBanner('Offline mode — showing cached menu. Cash orders will queue locally.');
+        setOfflineBanner('Offline mode — showing cached menu. Orders will queue locally and auto-sync.');
         return;
       }
       setErrorMsg(norm.userMessage);
@@ -429,8 +429,9 @@ export function PosScreen() {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR' && canQueueOffline(payMethod) && activeContext) {
         try {
-          await offlineStore.enqueueCashOrder(activeContext.business.id, orderInput, totals.total);
+          await offlineStore.enqueueOrder(activeContext.business.id, orderInput, totals.total);
           const changeDue = computedChange ?? 0;
+          const refLabel = refInput.trim();
           cart.clear();
           setOrderNotes('');
           setIdempotencyKey(null);
@@ -438,13 +439,13 @@ export function PosScreen() {
           setCheckoutOpen(false);
           await refreshPending();
           setOfflineBanner(
-            `Saved locally (pending sync). Change due: ${formatCentavos(changeDue, currency)}`
+            payMethod === 'cash'
+              ? `Saved locally (pending sync). Change due: ${formatCentavos(changeDue, currency)}`
+              : `Saved locally (pending sync). Ref: ${refLabel}`
           );
         } catch {
           setPayError('Offline and unable to save locally. Please try again.');
         }
-      } else if (norm.code === 'NETWORK_ERROR' && !canQueueOffline(payMethod)) {
-        setPayError('Offline: Only Cash orders can be queued offline. GCash, Maya, and Card require internet.');
       } else {
         setPayError(norm.userMessage);
       }

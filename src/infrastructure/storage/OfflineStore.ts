@@ -76,13 +76,13 @@ class OfflineStore {
     };
   }
 
-  async enqueueCashOrder(
+  async enqueueOrder(
     businessId: string,
     input: CreateOrderInput,
     totalCentavos: Centavos
   ): Promise<void> {
     if (!canQueueOffline(input.payment.method)) {
-      throw new Error('Only cash orders can be queued offline.');
+      throw new Error('This payment method cannot be queued offline.');
     }
     const db = await this.getDb();
     await db.runAsync(
@@ -95,6 +95,14 @@ class OfflineStore {
       totalCentavos,
       new Date().toISOString()
     );
+  }
+
+  async enqueueCashOrder(
+    businessId: string,
+    input: CreateOrderInput,
+    totalCentavos: Centavos
+  ): Promise<void> {
+    return this.enqueueOrder(businessId, input, totalCentavos);
   }
 
   async listPendingOrders(businessId: string): Promise<OutboxOrder[]> {
