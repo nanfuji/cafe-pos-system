@@ -6,6 +6,9 @@
     "runtimeVersion": {
       "policy": "appVersion"
     },
+    "updates": {
+      "url": "https://u.expo.dev/66e42e3c-a2ec-42c4-8ece-1b586baddda0"
+    },
     "orientation": "default",
     "userInterfaceStyle": "light",
     "icon": "./assets/logos/astro-icon.png",
@@ -32,6 +35,12 @@
       "expo-status-bar",
       "expo-sqlite",
       "expo-updates"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "66e42e3c-a2ec-42c4-8ece-1b586baddda0"
+      }
+    },
+    "owner": "nanfujii"
   }
 }
