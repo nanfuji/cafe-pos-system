@@ -676,12 +676,14 @@ export function PosScreen() {
         </View>
 
         {isTablet ? (
-          <KeyboardAvoidingView
-            style={styles.cartPane}
-            behavior={Platform.OS === 'web' ? undefined : 'padding'}
-          >
-            {renderCartContent()}
-          </KeyboardAvoidingView>
+          <View style={styles.cartPane}>
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'web' ? undefined : 'padding'}
+            >
+              {renderCartContent()}
+            </KeyboardAvoidingView>
+          </View>
         ) : null}
       </View>
 
