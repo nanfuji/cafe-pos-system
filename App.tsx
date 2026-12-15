@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, ImageSourcePropType, Platform, Pressable, Text, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { NavigationContainer } from '@react-navigation/native';
 import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -20,6 +20,16 @@ import { theme } from './src/theme/tokens';
 
 const Tab = createBottomTabNavigator();
 
+const TAB_ICONS: Record<string, ImageSourcePropType> = {
+  POS: require('./assets/nav/pos.png'),
+  Orders: require('./assets/nav/orders.png'),
+  Dashboard: require('./assets/nav/dashboard.png'),
+  Inventory: require('./assets/nav/inventory.png'),
+  Products: require('./assets/nav/products.png'),
+  Hours: require('./assets/nav/hours.png'),
+  Settings: require('./assets/nav/settings.png'),
+};
+
 function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   return (
@@ -38,6 +48,8 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       {state.routes.map((route, index) => {
         const focused = state.index === index;
         const label = descriptors[route.key]?.options.title ?? route.name;
+        const tintColor = focused ? theme.colors.textInverse : theme.colors.textSecondary;
+        const icon = TAB_ICONS[route.name];
         return (
           <Pressable
             key={route.key}
@@ -46,22 +58,31 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
             }}
             style={{
               flex: 1,
-              minHeight: 40,
+              minHeight: 46,
               borderRadius: theme.radii.md,
               backgroundColor: focused ? theme.colors.primary : 'transparent',
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 4,
+              paddingVertical: 4,
+              gap: 2,
             }}
           >
+            {icon ? (
+              <Image
+                source={icon}
+                style={{ width: 20, height: 20, tintColor }}
+                resizeMode="contain"
+              />
+            ) : null}
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.75}
               style={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: focused ? '700' : '600',
-                color: focused ? theme.colors.textInverse : theme.colors.textSecondary,
+                color: tintColor,
               }}
             >
               {label}
