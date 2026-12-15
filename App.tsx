@@ -20,14 +20,14 @@ import { theme } from './src/theme/tokens';
 
 const Tab = createBottomTabNavigator();
 
-const TAB_ICONS: Record<string, ImageSourcePropType> = {
-  POS: require('./assets/nav/pos.png'),
-  Orders: require('./assets/nav/orders.png'),
-  Dashboard: require('./assets/nav/dashboard.png'),
-  Inventory: require('./assets/nav/inventory.png'),
-  Products: require('./assets/nav/products.png'),
-  Hours: require('./assets/nav/hours.png'),
-  Settings: require('./assets/nav/settings.png'),
+const TAB_ICONS: Record<string, { inactive: ImageSourcePropType; active: ImageSourcePropType }> = {
+  POS: { inactive: require('./assets/nav/pos.png'), active: require('./assets/nav/pos-active.png') },
+  Orders: { inactive: require('./assets/nav/orders.png'), active: require('./assets/nav/orders-active.png') },
+  Dashboard: { inactive: require('./assets/nav/dashboard.png'), active: require('./assets/nav/dashboard-active.png') },
+  Inventory: { inactive: require('./assets/nav/inventory.png'), active: require('./assets/nav/inventory-active.png') },
+  Products: { inactive: require('./assets/nav/products.png'), active: require('./assets/nav/products-active.png') },
+  Hours: { inactive: require('./assets/nav/hours.png'), active: require('./assets/nav/hours-active.png') },
+  Settings: { inactive: require('./assets/nav/settings.png'), active: require('./assets/nav/settings-active.png') },
 };
 
 function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
@@ -70,8 +70,8 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
           >
             {icon ? (
               <Image
-                source={icon}
-                style={{ width: 20, height: 20, tintColor }}
+                source={focused ? icon.active : icon.inactive}
+                style={{ width: 20, height: 20 }}
                 resizeMode="contain"
               />
             ) : null}
