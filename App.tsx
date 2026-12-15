@@ -53,40 +53,28 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         return (
           <Pressable
             key={route.key}
+            accessibilityLabel={label}
             onPress={() => {
               if (!focused) navigation.navigate(route.name);
             }}
             style={{
               flex: 1,
-              minHeight: 46,
+              minHeight: 50,
               borderRadius: theme.radii.md,
               backgroundColor: focused ? theme.colors.primary : 'transparent',
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 4,
-              paddingVertical: 4,
-              gap: 2,
+              paddingVertical: 6,
             }}
           >
             {icon ? (
               <Image
                 source={focused ? icon.active : icon.inactive}
-                style={{ width: 20, height: 20 }}
+                style={{ width: 32, height: 32 }}
                 resizeMode="contain"
               />
             ) : null}
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              style={{
-                fontSize: 11,
-                fontWeight: focused ? '700' : '600',
-                color: tintColor,
-              }}
-            >
-              {label}
-            </Text>
           </Pressable>
         );
       })}
