@@ -176,8 +176,8 @@ const styles = StyleSheet.create({
     maxWidth: 420,
   },
   logo: {
-    width: 140,
-    height: 60,
+    width: 300,
+    height: 150,
     alignSelf: 'center',
     borderRadius: 16,
     marginBottom: theme.spacing.xs,

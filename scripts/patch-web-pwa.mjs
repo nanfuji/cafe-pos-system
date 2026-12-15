@@ -18,6 +18,10 @@ html = html
     '<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />',
     '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />'
   )
+  .replace(
+    'height: 100%;\n      }',
+    'height: 100%;\n        background-color: #F6EFE6;\n      }'
+  )
   .replace('<title>Astro POS</title>', `<title>Astro</title>${pwaHead}`);
 
 fs.writeFileSync(htmlPath, html, 'utf8');

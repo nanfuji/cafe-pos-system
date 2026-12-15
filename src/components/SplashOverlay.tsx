@@ -1,48 +1,50 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Image, StyleSheet } from 'react-native';
+import { Animated, Easing, Image, Platform, StyleSheet } from 'react-native';
 import { theme } from '../theme/tokens';
 
-const SPLASH_HOLD_MS = 1450; // 350ms fade-in + 1450ms hold = 1.8s before exit transition
+const SPLASH_HOLD_MS = 1450; // 350ms logo fade-in + 1450ms hold = 1.8s before exit transition
 
 export function SplashOverlay({ onFinish }: { onFinish: () => void }) {
-  const opacity = useRef(new Animated.Value(0)).current;
+  const overlayOpacity = useRef(new Animated.Value(1)).current;
+  const logoOpacity = useRef(new Animated.Value(0)).current;
   const scale = useRef(new Animated.Value(0.88)).current;
   const translateY = useRef(new Animated.Value(0)).current;
+  const useNative = Platform.OS !== 'web';
 
   useEffect(() => {
     const enter = Animated.parallel([
-      Animated.timing(opacity, {
+      Animated.timing(logoOpacity, {
         toValue: 1,
         duration: 350,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
       Animated.spring(scale, {
         toValue: 1,
         friction: 7,
         tension: 60,
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
     ]);
 
     const exit = Animated.parallel([
-      Animated.timing(opacity, {
+      Animated.timing(overlayOpacity, {
         toValue: 0,
         duration: 380,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
       Animated.timing(scale, {
         toValue: 1.08,
         duration: 380,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
       Animated.timing(translateY, {
         toValue: -24,
         duration: 380,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: useNative,
       }),
     ]);
 
@@ -56,19 +58,19 @@ export function SplashOverlay({ onFinish }: { onFinish: () => void }) {
     return () => {
       if (timer) clearTimeout(timer);
     };
-  }, [onFinish, opacity, scale, translateY]);
+  }, [onFinish, overlayOpacity, logoOpacity, scale, translateY, useNative]);
 
   return (
     <Animated.View
-      pointerEvents="none"
+      pointerEvents="auto"
       style={[
         styles.overlay,
         {
-          opacity,
+          opacity: overlayOpacity,
         },
       ]}
     >
-      <Animated.View style={{ transform: [{ scale }, { translateY }] }}>
+      <Animated.View style={{ opacity: logoOpacity, transform: [{ scale }, { translateY }] }}>
         <Image
           source={require('../../assets/logos/astro-orange-on-white.png')}
           style={styles.logo}
