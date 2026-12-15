@@ -416,7 +416,7 @@ export function SettingsScreen() {
 
       {/* New Business Modal */}
       <Modal visible={bizOpen} animationType="slide" transparent>
-        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>New Cafe / Business</Text>
@@ -438,7 +438,7 @@ export function SettingsScreen() {
 
       {/* Tax & Currency Settings Modal */}
       <Modal visible={taxOpen} animationType="slide" transparent>
-        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Business Settings</Text>
@@ -461,7 +461,7 @@ export function SettingsScreen() {
 
       {/* Add Member Modal */}
       <Modal visible={inviteOpen} animationType="slide" transparent>
-        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Add Team Member</Text>

@@ -675,7 +675,14 @@ export function PosScreen() {
           />
         </View>
 
-        {isTablet ? <View style={styles.cartPane}>{renderCartContent()}</View> : null}
+        {isTablet ? (
+          <KeyboardAvoidingView
+            style={styles.cartPane}
+            behavior={Platform.OS === 'web' ? undefined : 'padding'}
+          >
+            {renderCartContent()}
+          </KeyboardAvoidingView>
+        ) : null}
       </View>
 
       {!isTablet && cart.itemCount() > 0 ? (
@@ -690,21 +697,29 @@ export function PosScreen() {
       {/* Phone cart sheet */}
       <Modal visible={cartOpen} animationType="slide" onRequestClose={() => setCartOpen(false)}>
         <Screen style={{ padding: theme.spacing.lg }}>
-          <View style={styles.modalTop}>
-            <Text style={styles.modalTitle}>Order Summary</Text>
-            <Button label="Close" variant="ghost" onPress={() => setCartOpen(false)} />
-          </View>
-          {renderCartContent()}
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === 'web' ? undefined : 'padding'}
+          >
+            <View style={styles.modalTop}>
+              <Text style={styles.modalTitle}>Order Summary</Text>
+              <Button label="Close" variant="ghost" onPress={() => setCartOpen(false)} />
+            </View>
+            {renderCartContent()}
+          </KeyboardAvoidingView>
         </Screen>
       </Modal>
 
       {/* Product customization modal */}
       <Modal visible={Boolean(customizing)} animationType="slide" transparent>
-        <View style={styles.backdrop}>
-          <Card style={styles.modalCard}>
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        >
+          <Card style={{ ...styles.modalCard, maxHeight: '92%' }}>
             <Text style={styles.modalTitle}>{customizing?.name}</Text>
             {customError ? <Banner message={customError} tone="danger" /> : null}
-            <ScrollView style={{ maxHeight: 340 }}>
+            <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
               {customizing?.optionGroups.map((grp) => (
                 <View key={grp.id} style={{ marginBottom: theme.spacing.md }}>
                   <Text style={styles.groupTitle}>
@@ -872,14 +887,14 @@ export function PosScreen() {
               <Button label="Add to Order" onPress={confirmCustomItem} style={{ flex: 1 }} />
             </View>
           </Card>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Payment modal */}
       <Modal visible={checkoutOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: '100%' }}>
@@ -978,27 +993,29 @@ export function PosScreen() {
       <Modal visible={Boolean(discountItem)} animationType="fade" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
           <Card style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Discount · {discountItem?.product.name}</Text>
-            {itemDiscError ? <Banner message={itemDiscError} tone="danger" /> : null}
-            <TextField
-              label="Discount Percentage (%)"
-              value={itemDiscPct}
-              onChangeText={setItemDiscPct}
-              keyboardType="decimal-pad"
-              placeholder="e.g. 20 (leave blank for 0%)"
-            />
-            <View style={styles.modalActions}>
-              <Button
-                label="Cancel"
-                variant="secondary"
-                onPress={() => setDiscountItem(null)}
-                style={{ flex: 1 }}
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>Discount · {discountItem?.product.name}</Text>
+              {itemDiscError ? <Banner message={itemDiscError} tone="danger" /> : null}
+              <TextField
+                label="Discount Percentage (%)"
+                value={itemDiscPct}
+                onChangeText={setItemDiscPct}
+                keyboardType="decimal-pad"
+                placeholder="e.g. 20 (leave blank for 0%)"
               />
-              <Button label="Apply" onPress={saveItemDiscount} style={{ flex: 1 }} />
-            </View>
+              <View style={styles.modalActions}>
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  onPress={() => setDiscountItem(null)}
+                  style={{ flex: 1 }}
+                />
+                <Button label="Apply" onPress={saveItemDiscount} style={{ flex: 1 }} />
+              </View>
+            </ScrollView>
           </Card>
         </KeyboardAvoidingView>
       </Modal>

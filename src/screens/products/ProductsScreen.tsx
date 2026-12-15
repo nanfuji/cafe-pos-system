@@ -296,7 +296,7 @@ export function ProductsScreen() {
       <Modal visible={modalOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">

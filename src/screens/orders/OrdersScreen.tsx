@@ -688,7 +688,7 @@ export function OrdersScreen() {
       <Modal visible={expenseOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
@@ -742,7 +742,7 @@ export function OrdersScreen() {
       <Modal visible={pettyOpen} animationType="slide" transparent>
         <KeyboardAvoidingView
           style={styles.backdrop}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
