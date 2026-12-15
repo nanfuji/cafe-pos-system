@@ -44,10 +44,12 @@ export function SettingsScreen() {
   const [modalError, setModalError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  // New Business modal
+  // New / Rename Business modal
   const [modifyBizOpen, setModifyBizOpen] = useState(false);
   const [bizOpen, setBizOpen] = useState(false);
   const [bizName, setBizName] = useState('');
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameName, setRenameName] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Business tax settings modal
@@ -97,6 +99,26 @@ export function SettingsScreen() {
     setTaxInclusive(activeContext.business.taxInclusive);
     setCurrency(activeContext.business.currency);
     setTaxOpen(true);
+  };
+
+  const handleRenameBusiness = async () => {
+    if (!activeContext) return;
+    if (renameName.trim().length < 2) {
+      setModalError('Business name must be at least 2 characters.');
+      return;
+    }
+    setBusy(true);
+    setModalError(null);
+    try {
+      await repo.renameBusiness(activeContext.business.id, renameName.trim());
+      setRenameOpen(false);
+      await refreshContexts();
+      setInfoMsg(`Business renamed to "${renameName.trim()}".`);
+    } catch (e) {
+      setModalError(normalizeError(e).userMessage);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateBusiness = async () => {
@@ -339,6 +361,18 @@ export function SettingsScreen() {
               />
               {canManageBusiness ? (
                 <Button
+                  label="Rename Business"
+                  variant="secondary"
+                  onPress={() => {
+                    setModifyBizOpen(false);
+                    setModalError(null);
+                    setRenameName(activeContext?.business.name ?? '');
+                    setRenameOpen(true);
+                  }}
+                />
+              ) : null}
+              {canManageBusiness ? (
+                <Button
                   label="Delete Business"
                   variant="danger"
                   onPress={() => {
@@ -356,6 +390,28 @@ export function SettingsScreen() {
             </View>
           </Card>
         </View>
+      </Modal>
+
+      {/* Rename Business Modal */}
+      <Modal visible={renameOpen} animationType="slide" transparent>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+          <Card style={styles.modalCard}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>Rename Business</Text>
+              {modalError ? <Banner message={modalError} tone="danger" /> : null}
+              <TextField
+                label="Business Name"
+                value={renameName}
+                onChangeText={setRenameName}
+                placeholder="e.g. Astro Coffee BGC"
+              />
+              <View style={styles.actions}>
+                <Button label="Cancel" variant="secondary" onPress={() => setRenameOpen(false)} style={{ flex: 1 }} />
+                <Button label="Save" onPress={handleRenameBusiness} loading={busy} style={{ flex: 1 }} />
+              </View>
+            </ScrollView>
+          </Card>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* New Business Modal */}

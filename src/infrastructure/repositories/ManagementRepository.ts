@@ -230,6 +230,14 @@ export class SupabaseManagementRepository {
     if (error) throw normalizeError(error);
   }
 
+  async renameBusiness(businessId: string, name: string): Promise<void> {
+    const { error } = await this.db.rpc('rename_business', {
+      p_business: businessId,
+      p_name: name.trim(),
+    });
+    if (error) throw normalizeError(error);
+  }
+
   async clockInShift(businessId: string, branchId: string): Promise<void> {
     const { error } = await this.db.rpc('clock_in_shift', {
       p_business: businessId,
