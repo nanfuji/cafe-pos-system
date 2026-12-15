@@ -17,3 +17,8 @@ android/
 *.orig.*
 supabase/.temp/
 supabase/.branches/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example

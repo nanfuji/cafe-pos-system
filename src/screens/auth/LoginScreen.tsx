@@ -8,7 +8,7 @@ import { theme } from '../../theme/tokens';
 type Mode = 'signin' | 'signup' | 'reset';
 
 export function LoginScreen() {
-  const { signIn, signUp, resetPassword } = useAuth();
+  const { signIn, signUp, resetPassword, sessionNotice } = useAuth();
   const [mode, setMode] = useState<Mode>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -89,7 +89,9 @@ export function LoginScreen() {
             </Text>
 
             <Card>
-              {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+              {errorMsg || sessionNotice ? (
+                <Banner message={(errorMsg ?? sessionNotice)!} tone="danger" />
+              ) : null}
               {infoMsg ? <Banner message={infoMsg} tone="success" /> : null}
 
               {mode === 'signup' ? (

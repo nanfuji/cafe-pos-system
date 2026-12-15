@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 import { Session } from '@supabase/supabase-js';
 import { AppError, normalizeError } from '../../core/errors/AppError';
 import { Branch, MemberContext } from '../../domain/entities/types';
@@ -16,6 +18,7 @@ interface AuthState {
   activeContext: MemberContext | null;
   activeBranch: Branch | null;
   error: AppError | null;
+  sessionNotice: string | null;
   selectBusiness: (businessId: string) => void;
   selectBranch: (branchId: string) => void;
   hasPermission: (code: string) => boolean;
@@ -28,6 +31,38 @@ interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | null>(null);
+const DEVICE_TOKEN_KEY = 'astro_pos_device_session_token';
+
+async function readDeviceToken(): Promise<string | null> {
+  try {
+    if (Platform.OS === 'web') {
+      return typeof window !== 'undefined' ? window.localStorage.getItem(DEVICE_TOKEN_KEY) : null;
+    }
+    return await SecureStore.getItemAsync(DEVICE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+async function saveDeviceToken(token: string): Promise<void> {
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined') window.localStorage.setItem(DEVICE_TOKEN_KEY, token);
+      return;
+    }
+    await SecureStore.setItemAsync(DEVICE_TOKEN_KEY, token);
+  } catch {
+    // Ignore secure storage write failure
+  }
+}
+
+async function getOrCreateDeviceToken(): Promise<string> {
+  const existing = await readDeviceToken();
+  if (existing) return existing;
+  const fresh = Crypto.randomUUID();
+  await saveDeviceToken(fresh);
+  return fresh;
+}
 
 export function AuthProvider({
   children,
@@ -45,6 +80,7 @@ export function AuthProvider({
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [error, setError] = useState<AppError | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const refreshContexts = useCallback(async (uidOverride?: string) => {
     setContextsLoading(true);
@@ -177,6 +213,43 @@ export function AuthProvider({
     };
   }, [session?.user.id, activeContext?.business.id, orderRepo]);
 
+  // Single active session check: kick out this device if another device signed in
+  useEffect(() => {
+    if (!session?.user.id) return;
+    let cancelled = false;
+
+    const checkSession = async () => {
+      try {
+        const token = await getOrCreateDeviceToken();
+        const valid = await repo.verifyActiveSession(token);
+        if (!cancelled && !valid) {
+          setSessionNotice('Signed out because this account was signed in on another device.');
+          await repo.signOutLocal().catch(() => {});
+          setSession(null);
+          setContexts([]);
+          setSelectedBusinessId(null);
+          setSelectedBranchId(null);
+        }
+      } catch {
+        // Ignore network errors while offline so offline POS continues uninterrupted
+      }
+    };
+
+    void checkSession();
+    const timer = setInterval(() => {
+      void checkSession();
+    }, 30_000);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void checkSession();
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      appSub.remove();
+    };
+  }, [session?.user.id, repo]);
+
   const hasPermission = useCallback(
     (code: string) => Boolean(activeContext?.permissions.has(code)),
     [activeContext]
@@ -184,7 +257,12 @@ export function AuthProvider({
 
   const signIn = useCallback(
     async (email: string, password: string) => {
+      setSessionNotice(null);
+      const token = Crypto.randomUUID();
+      await saveDeviceToken(token);
       await repo.signIn(email, password);
+      await repo.signOutOthers().catch(() => {});
+      await repo.claimActiveSession(token).catch(() => {});
     },
     [repo]
   );
@@ -199,7 +277,11 @@ export function AuthProvider({
       if (activeContext) {
         await mgmtRepo.clockOutShift(activeContext.business.id).catch(() => {});
       }
-      await repo.signOut();
+      const token = await readDeviceToken();
+      if (token) {
+        await repo.releaseActiveSession(token).catch(() => {});
+      }
+      await repo.signOutLocal();
     } finally {
       setSession(null);
       setContexts([]);
@@ -231,6 +313,7 @@ export function AuthProvider({
     activeContext,
     activeBranch,
     error,
+    sessionNotice,
     selectBusiness: (id) => {
       setSelectedBusinessId(id);
       setSelectedBranchId(null);

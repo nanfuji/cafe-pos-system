@@ -9,6 +9,11 @@ export interface IAuthRepository {
   signIn(email: string, password: string): Promise<void>;
   signUp(email: string, password: string, fullName: string): Promise<{ needsEmailConfirmation: boolean }>;
   signOut(): Promise<void>;
+  signOutOthers(): Promise<void>;
+  signOutLocal(): Promise<void>;
+  claimActiveSession(token: string): Promise<void>;
+  verifyActiveSession(token: string): Promise<boolean>;
+  releaseActiveSession(token: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
   loadMemberContexts(): Promise<MemberContext[]>;
   createBusiness(name: string, businessType?: string): Promise<string>;
@@ -54,6 +59,32 @@ export class SupabaseAuthRepository implements IAuthRepository {
 
   async signOut(): Promise<void> {
     const { error } = await this.db.auth.signOut();
+    if (error) throw normalizeError(error);
+  }
+
+  async signOutOthers(): Promise<void> {
+    const { error } = await this.db.auth.signOut({ scope: 'others' });
+    if (error) throw normalizeError(error);
+  }
+
+  async signOutLocal(): Promise<void> {
+    const { error } = await this.db.auth.signOut({ scope: 'local' });
+    if (error) throw normalizeError(error);
+  }
+
+  async claimActiveSession(token: string): Promise<void> {
+    const { error } = await this.db.rpc('claim_active_session', { p_session_token: token });
+    if (error) throw normalizeError(error);
+  }
+
+  async verifyActiveSession(token: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc('verify_active_session', { p_session_token: token });
+    if (error) throw normalizeError(error);
+    return Boolean(data);
+  }
+
+  async releaseActiveSession(token: string): Promise<void> {
+    const { error } = await this.db.rpc('release_active_session', { p_session_token: token });
     if (error) throw normalizeError(error);
   }
 
