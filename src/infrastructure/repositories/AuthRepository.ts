@@ -11,7 +11,7 @@ export interface IAuthRepository {
   signOut(): Promise<void>;
   signOutOthers(): Promise<void>;
   signOutLocal(): Promise<void>;
-  claimActiveSession(token: string): Promise<void>;
+  claimActiveSession(token: string): Promise<boolean>;
   verifyActiveSession(token: string): Promise<boolean>;
   releaseActiveSession(token: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
@@ -72,9 +72,10 @@ export class SupabaseAuthRepository implements IAuthRepository {
     if (error) throw normalizeError(error);
   }
 
-  async claimActiveSession(token: string): Promise<void> {
-    const { error } = await this.db.rpc('claim_active_session', { p_session_token: token });
+  async claimActiveSession(token: string): Promise<boolean> {
+    const { data, error } = await this.db.rpc('claim_active_session', { p_session_token: token });
     if (error) throw normalizeError(error);
+    return Boolean(data);
   }
 
   async verifyActiveSession(token: string): Promise<boolean> {

@@ -124,6 +124,7 @@ export function AuthProvider({
     })();
 
     const unsub = repo.onAuthStateChange((s) => {
+      if (signingInRef.current) return;
       setSession((prev) => {
         if (s && prev?.user.id !== s.user.id) {
           void refreshContexts(s.user.id);
@@ -159,6 +160,7 @@ export function AuthProvider({
   const mgmtRepo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
   const orderRepo = useMemo(() => new SupabaseOrderRepository(getSupabaseClient()), []);
   const autoSyncingRef = useRef(false);
+  const signingInRef = useRef(false);
 
   useEffect(() => {
     if (!session?.user.id || !activeContext || !activeBranch) return;
@@ -258,13 +260,26 @@ export function AuthProvider({
   const signIn = useCallback(
     async (email: string, password: string) => {
       setSessionNotice(null);
-      const token = Crypto.randomUUID();
-      await saveDeviceToken(token);
-      await repo.signIn(email, password);
-      await repo.signOutOthers().catch(() => {});
-      await repo.claimActiveSession(token).catch(() => {});
+      signingInRef.current = true;
+      try {
+        const token = await getOrCreateDeviceToken();
+        await repo.signIn(email, password);
+        const claimed = await repo.claimActiveSession(token);
+        if (!claimed) {
+          await repo.signOutLocal().catch(() => {});
+          throw new AppError(
+            'AUTH_REQUIRED',
+            'Sign in failed, the same account is still active on another device.'
+          );
+        }
+        const s = await repo.getSession();
+        setSession(s);
+        if (s) await refreshContexts(s.user.id);
+      } finally {
+        signingInRef.current = false;
+      }
     },
-    [repo]
+    [repo, refreshContexts]
   );
 
   const signUp = useCallback(
