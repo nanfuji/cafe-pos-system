@@ -180,13 +180,13 @@ const styles = StyleSheet.create({
     height: 150,
     alignSelf: 'center',
     borderRadius: 16,
-    marginBottom: theme.spacing.xs,
+    marginBottom: -44,
   },
   subtitle: {
     fontSize: 15,
     color: theme.colors.textSecondary,
     textAlign: 'center',
-    marginTop: theme.spacing.xs,
+    marginTop: 0,
     marginBottom: theme.spacing.md,
   },
   links: {
