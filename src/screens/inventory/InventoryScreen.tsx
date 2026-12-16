@@ -28,6 +28,7 @@ import {
   InventoryMovementItem,
   SupabaseInventoryRepository,
 } from '../../infrastructure/repositories/InventoryRepository';
+import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -123,31 +124,40 @@ export function InventoryScreen() {
       setLoading(false);
       return;
     }
-    const win = getMovWindow(movFilter, customDate);
-    if (!win) {
-      setErrorMsg('Enter a valid date as YYYY-MM-DD.');
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [stockList, movList] = await Promise.all([
-        repo.fetchIngredientsWithStock(activeContext.business.id, activeBranch.id),
-        repo.fetchMovements(activeBranch.id, {
+      if (tab === 'stock') {
+        const stockList = await repo.fetchIngredientsWithStock(
+          activeContext.business.id,
+          activeBranch.id
+        );
+        setItems(stockList);
+      } else {
+        const win = getMovWindow(movFilter, customDate);
+        if (!win) {
+          setErrorMsg('Enter a valid date as YYYY-MM-DD.');
+          setLoading(false);
+          return;
+        }
+        const movList = await repo.fetchMovements(activeBranch.id, {
           startIso: win.startIso,
           endIso: win.endIso,
-          ascending: sortAsc,
-        }),
-      ]);
-      setItems(stockList);
-      setMovements(movList);
+          ascending: false,
+        });
+        setMovements(movList);
+      }
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
       setLoading(false);
     }
-  }, [activeContext, activeBranch, movFilter, customDate, sortAsc, repo]);
+  }, [activeContext, activeBranch, tab, movFilter, customDate, repo]);
+
+  const sortedMovements = useMemo(
+    () => (sortAsc ? [...movements].reverse() : movements),
+    [movements, sortAsc]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -234,6 +244,7 @@ export function InventoryScreen() {
       setIngSubQty('');
       setIngAddonEnabled(false);
       setIngAddonQty('1');
+      invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -264,6 +275,7 @@ export function InventoryScreen() {
         note: noteInput,
       });
       setManaging(null);
+      if (activeContext) invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -328,6 +340,7 @@ export function InventoryScreen() {
         addonQty: addonQtyVal,
       });
       setManaging(null);
+      if (activeContext) invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -346,6 +359,7 @@ export function InventoryScreen() {
         try {
           await repo.archiveIngredient(activeContext.business.id, ing.id);
           setManaging(null);
+          invalidateCatalogCache(activeContext.business.id);
           await load();
         } catch (e) {
           setErrorMsg(normalizeError(e).userMessage);
@@ -421,11 +435,8 @@ export function InventoryScreen() {
             </Pressable>
           </View>
           {movFilter === 'custom' ? (
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginTop: 8 }}>
-              <View style={{ flex: 1 }}>
-                <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
-              </View>
-              <Button label="Apply" onPress={load} style={{ marginBottom: theme.spacing.md }} />
+            <View style={{ marginTop: 8 }}>
+              <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
             </View>
           ) : null}
         </View>
@@ -484,7 +495,7 @@ export function InventoryScreen() {
         />
       ) : (
         <FlatList
-          data={movements}
+          data={sortedMovements}
           keyExtractor={(m) => String(m.id)}
           refreshing={loading}
           onRefresh={load}

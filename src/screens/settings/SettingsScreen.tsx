@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   KeyboardAvoidingView,
@@ -28,7 +28,6 @@ export function SettingsScreen() {
     session,
     contexts,
     activeContext,
-    activeBranch,
     selectBusiness,
     hasPermission,
     createBusiness,
@@ -79,11 +78,14 @@ export function SettingsScreen() {
       ]);
       setMembers(mList);
       setRoles(rList);
-      if (rList[0] && !inviteRoleId) setInviteRoleId(rList[0].id);
+      const firstRoleId = rList[0]?.id;
+      if (firstRoleId) {
+        setInviteRoleId((prev) => prev || firstRoleId);
+      }
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     }
-  }, [activeContext, canManageEmployees, inviteRoleId, repo]);
+  }, [activeContext, canManageEmployees, repo]);
 
   useFocusEffect(
     useCallback(() => {

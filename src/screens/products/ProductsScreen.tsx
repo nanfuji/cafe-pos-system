@@ -23,6 +23,7 @@ import {
   IngredientStock,
   SupabaseInventoryRepository,
 } from '../../infrastructure/repositories/InventoryRepository';
+import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -65,9 +66,7 @@ export function ProductsScreen() {
     try {
       const [snap, ingList] = await Promise.all([
         repo.fetchCatalog(activeContext.business.id),
-        activeBranch
-          ? invRepo.fetchIngredientsWithStock(activeContext.business.id, activeBranch.id)
-          : Promise.resolve([]),
+        canManage ? invRepo.fetchIngredientsList(activeContext.business.id) : Promise.resolve([]),
       ]);
       setCategories(snap.categories);
       setProducts(snap.products);
@@ -77,7 +76,7 @@ export function ProductsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeContext, activeBranch, repo, invRepo]);
+  }, [activeContext, canManage, repo, invRepo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -206,6 +205,7 @@ export function ProductsScreen() {
         recipe: parsedRecipe,
       });
       setModalOpen(false);
+      invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
       setFormError(normalizeError(e).userMessage);
@@ -225,6 +225,7 @@ export function ProductsScreen() {
         try {
           await repo.archiveProduct(activeContext.business.id, product.id, product.categoryId);
           setModalOpen(false);
+          invalidateCatalogCache(activeContext.business.id);
           await load();
         } catch (e) {
           setFormError(normalizeError(e).userMessage);
@@ -492,7 +493,6 @@ const styles = StyleSheet.create({
   prodName: { fontSize: 16, fontWeight: '600', color: theme.colors.textPrimary },
   prodMeta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
   prodPrice: { fontSize: 14, fontWeight: '700', color: theme.colors.accent, marginTop: 4 },
-  btnGroup: { flexDirection: 'row', gap: 8 },
   empty: { textAlign: 'center', color: theme.colors.textSecondary, marginTop: 32 },
   backdrop: {
     flex: 1,

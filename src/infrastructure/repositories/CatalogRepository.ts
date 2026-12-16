@@ -44,7 +44,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
   constructor(private readonly db: SupabaseClient) {}
 
   async fetchCatalog(businessId: string): Promise<CatalogSnapshot> {
-    const [catRes, prodRes, grpRes, chcRes, subRes, addonRes] = await Promise.all([
+    const [catRes, prodRes, grpRes, chcRes, ingModRes] = await Promise.all([
       this.db
         .from('categories')
         .select('id, name, sort_order')
@@ -71,17 +71,10 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .order('sort_order'),
       this.db
         .from('ingredients')
-        .select('id, name, substitute_price')
+        .select('id, name, unit, substitute_price, addon_price, addon_qty')
         .eq('business_id', businessId)
         .is('archived_at', null)
-        .not('substitute_price', 'is', null)
-        .order('name'),
-      this.db
-        .from('ingredients')
-        .select('id, name, unit, addon_price, addon_qty')
-        .eq('business_id', businessId)
-        .is('archived_at', null)
-        .not('addon_price', 'is', null)
+        .or('substitute_price.not.is.null,addon_price.not.is.null')
         .order('name'),
     ]);
 
@@ -89,8 +82,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
     if (prodRes.error) throw normalizeError(prodRes.error);
     if (grpRes.error) throw normalizeError(grpRes.error);
     if (chcRes.error) throw normalizeError(chcRes.error);
-    if (subRes.error) throw normalizeError(subRes.error);
-    if (addonRes.error) throw normalizeError(addonRes.error);
+    if (ingModRes.error) throw normalizeError(ingModRes.error);
 
     const choicesByGroup = new Map<string, OptionChoice[]>();
     for (const c of chcRes.data ?? []) {
@@ -146,25 +138,32 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       };
     });
 
-    const substitutes: SubstituteIngredient[] = (subRes.data ?? []).map((s) => ({
-      id: String(s.id),
-      name: String(s.name),
-      substitutePrice: Number(s.substitute_price),
-    }));
-
-    const addons: AddonIngredient[] = (addonRes.data ?? []).map((a) => ({
-      id: String(a.id),
-      name: String(a.name),
-      unit: String(a.unit),
-      addonPrice: Number(a.addon_price),
-      addonQty: a.addon_qty === null || a.addon_qty === undefined ? 1 : Number(a.addon_qty),
-    }));
+    const substitutes: SubstituteIngredient[] = [];
+    const addons: AddonIngredient[] = [];
+    for (const row of ingModRes.data ?? []) {
+      if (row.substitute_price !== null && row.substitute_price !== undefined) {
+        substitutes.push({
+          id: String(row.id),
+          name: String(row.name),
+          substitutePrice: Number(row.substitute_price),
+        });
+      }
+      if (row.addon_price !== null && row.addon_price !== undefined) {
+        addons.push({
+          id: String(row.id),
+          name: String(row.name),
+          unit: String(row.unit),
+          addonPrice: Number(row.addon_price),
+          addonQty: row.addon_qty === null || row.addon_qty === undefined ? 1 : Number(row.addon_qty),
+        });
+      }
+    }
 
     return { categories, products, substitutes, addons };
   }
 
   async fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails> {
-    const [costRes, recRes, prodRes] = await Promise.all([
+    const [costRes, recRes] = await Promise.all([
       this.db
         .from('product_costs')
         .select('cost')
@@ -176,23 +175,13 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .select('ingredient_id, quantity')
         .eq('product_id', productId)
         .eq('business_id', businessId),
-      this.db
-        .from('products')
-        .select('substitute_qty')
-        .eq('id', productId)
-        .eq('business_id', businessId)
-        .maybeSingle(),
     ]);
     if (costRes.error) throw normalizeError(costRes.error);
     if (recRes.error) throw normalizeError(recRes.error);
-    if (prodRes.error) throw normalizeError(prodRes.error);
 
     return {
       cost: costRes.data ? Number(costRes.data.cost) : 0,
-      substituteQty:
-        prodRes.data?.substitute_qty === null || prodRes.data?.substitute_qty === undefined
-          ? null
-          : Number(prodRes.data.substitute_qty),
+      substituteQty: null,
       recipe: (recRes.data ?? []).map((r) => ({
         ingredientId: String(r.ingredient_id),
         quantity: Number(r.quantity),

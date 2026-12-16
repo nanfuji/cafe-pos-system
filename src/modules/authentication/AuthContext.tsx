@@ -9,6 +9,7 @@ import { IAuthRepository, SupabaseAuthRepository } from '../../infrastructure/re
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import { SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
 import { offlineStore } from '../../infrastructure/storage/OfflineStore';
+import { invalidateCatalogCache, syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 
 interface AuthState {
@@ -81,12 +82,14 @@ export function AuthProvider({
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const sessionUserIdRef = useRef<string | undefined>(undefined);
+  sessionUserIdRef.current = session?.user.id;
 
   const refreshContexts = useCallback(async (uidOverride?: string) => {
     setContextsLoading(true);
-    const uid = uidOverride ?? session?.user.id;
+    const uid = uidOverride ?? sessionUserIdRef.current;
     try {
-      const list = await repo.loadMemberContexts();
+      const list = await repo.loadMemberContexts(uid);
       setContexts(list);
       setError(null);
       if (uid) {
@@ -106,7 +109,7 @@ export function AuthProvider({
     } finally {
       setContextsLoading(false);
     }
-  }, [repo, session?.user.id]);
+  }, [repo]);
 
   useEffect(() => {
     let mounted = true;
@@ -159,7 +162,6 @@ export function AuthProvider({
 
   const mgmtRepo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
   const orderRepo = useMemo(() => new SupabaseOrderRepository(getSupabaseClient()), []);
-  const autoSyncingRef = useRef(false);
   const signingInRef = useRef(false);
 
   useEffect(() => {
@@ -169,44 +171,23 @@ export function AuthProvider({
     });
   }, [session?.user.id, activeContext?.business.id, activeBranch?.id, mgmtRepo]);
 
-  // Background auto-sync for queued offline cash orders
+  // Background auto-sync for queued offline orders (skips permanently failed rows)
   useEffect(() => {
     if (!session?.user.id || !activeContext) return;
     const businessId = activeContext.business.id;
 
-    const tryAutoSync = async () => {
-      if (autoSyncingRef.current) return;
-      autoSyncingRef.current = true;
-      try {
-        const pending = await offlineStore.listPendingOrders(businessId);
-        if (pending.length === 0) return;
-        for (const item of pending) {
-          await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
-          try {
-            await orderRepo.createOrder({
-              ...item.payload,
-              createdAt: item.payload.createdAt ?? item.createdAt,
-            });
-            await offlineStore.removeConfirmed(item.idempotencyKey);
-          } catch (err) {
-            const norm = normalizeError(err);
-            await offlineStore.setStatus(item.idempotencyKey, 'failed', norm.userMessage);
-            if (norm.retryable) break;
-          }
-        }
-      } catch {
-        // Ignore SQLite read errors in non-native environments
-      } finally {
-        autoSyncingRef.current = false;
-      }
+    const tryAutoSync = () => {
+      void syncPendingOutbox({
+        businessId,
+        includeFailed: false,
+        orderRepo,
+      });
     };
 
-    void tryAutoSync();
-    const timer = setInterval(() => {
-      void tryAutoSync();
-    }, 15_000);
+    tryAutoSync();
+    const timer = setInterval(tryAutoSync, 15_000);
     const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void tryAutoSync();
+      if (state === 'active') tryAutoSync();
     });
 
     return () => {
@@ -215,7 +196,7 @@ export function AuthProvider({
     };
   }, [session?.user.id, activeContext?.business.id, orderRepo]);
 
-  // Single active session check: kick out this device if another device signed in
+  // Single active session check: keep session alive (1h TTL) & kick out if invalidated
   useEffect(() => {
     if (!session?.user.id) return;
     let cancelled = false;
@@ -227,6 +208,8 @@ export function AuthProvider({
         if (!cancelled && !valid) {
           setSessionNotice('Signed out because this account was signed in on another device.');
           await repo.signOutLocal().catch(() => {});
+          await offlineStore.clearAuthAndCatalogCaches(sessionUserIdRef.current).catch(() => {});
+          invalidateCatalogCache();
           setSession(null);
           setContexts([]);
           setSelectedBusinessId(null);
@@ -240,7 +223,7 @@ export function AuthProvider({
     void checkSession();
     const timer = setInterval(() => {
       void checkSession();
-    }, 30_000);
+    }, 300_000);
     const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void checkSession();
     });
@@ -288,16 +271,17 @@ export function AuthProvider({
   );
 
   const signOut = useCallback(async () => {
+    const uid = sessionUserIdRef.current;
     try {
-      if (activeContext) {
-        await mgmtRepo.clockOutShift(activeContext.business.id).catch(() => {});
-      }
       const token = await readDeviceToken();
-      if (token) {
-        await repo.releaseActiveSession(token).catch(() => {});
-      }
+      await Promise.all([
+        activeContext ? mgmtRepo.clockOutShift(activeContext.business.id).catch(() => {}) : Promise.resolve(),
+        token ? repo.releaseActiveSession(token).catch(() => {}) : Promise.resolve(),
+      ]);
       await repo.signOutLocal();
     } finally {
+      await offlineStore.clearAuthAndCatalogCaches(uid).catch(() => {});
+      invalidateCatalogCache();
       setSession(null);
       setContexts([]);
       setSelectedBusinessId(null);
@@ -321,27 +305,54 @@ export function AuthProvider({
     [repo, refreshContexts]
   );
 
-  const value: AuthState = {
-    loading: loading || contextsLoading,
-    session,
-    contexts,
-    activeContext,
-    activeBranch,
-    error,
-    sessionNotice,
-    selectBusiness: (id) => {
-      setSelectedBusinessId(id);
-      setSelectedBranchId(null);
-    },
-    selectBranch: (id) => setSelectedBranchId(id),
-    hasPermission,
-    signIn,
-    signUp,
-    signOut,
-    resetPassword,
-    createBusiness,
-    refreshContexts,
-  };
+  const selectBusiness = useCallback((id: string) => {
+    setSelectedBusinessId(id);
+    setSelectedBranchId(null);
+  }, []);
+
+  const selectBranch = useCallback((id: string) => {
+    setSelectedBranchId(id);
+  }, []);
+
+  const value = useMemo<AuthState>(
+    () => ({
+      loading: loading || contextsLoading,
+      session,
+      contexts,
+      activeContext,
+      activeBranch,
+      error,
+      sessionNotice,
+      selectBusiness,
+      selectBranch,
+      hasPermission,
+      signIn,
+      signUp,
+      signOut,
+      resetPassword,
+      createBusiness,
+      refreshContexts,
+    }),
+    [
+      loading,
+      contextsLoading,
+      session,
+      contexts,
+      activeContext,
+      activeBranch,
+      error,
+      sessionNotice,
+      selectBusiness,
+      selectBranch,
+      hasPermission,
+      signIn,
+      signUp,
+      signOut,
+      resetPassword,
+      createBusiness,
+      refreshContexts,
+    ]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

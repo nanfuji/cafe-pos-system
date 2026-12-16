@@ -27,11 +27,13 @@ function readStorage(key: string): string | null {
   }
 }
 
-function writeStorage(key: string, value: string): void {
+function writeStorage(key: string, value: string, throwOnError = false): void {
   try {
     if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
-  } catch {
-    // Ignore storage quota errors
+  } catch (err) {
+    if (throwOnError) {
+      throw new Error('Local browser storage is full. Please sync pending orders or free up space.');
+    }
   }
 }
 
@@ -63,8 +65,8 @@ class WebOfflineStore {
     }
   }
 
-  private writeAllOutbox(list: OutboxOrder[]): void {
-    writeStorage(OUTBOX_KEY, JSON.stringify(list));
+  private writeAllOutbox(list: OutboxOrder[], throwOnError = false): void {
+    writeStorage(OUTBOX_KEY, JSON.stringify(list), throwOnError);
   }
 
   async enqueueOrder(
@@ -87,7 +89,7 @@ class WebOfflineStore {
       lastError: null,
       createdAt: new Date().toISOString(),
     });
-    this.writeAllOutbox(all);
+    this.writeAllOutbox(all, true);
   }
 
   async enqueueCashOrder(
@@ -138,6 +140,27 @@ class WebOfflineStore {
       }));
     } catch {
       return null;
+    }
+  }
+
+  async clearAuthAndCatalogCaches(userId?: string): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (!key) continue;
+        if (key.startsWith(CATALOG_PREFIX)) {
+          toRemove.push(key);
+        } else if (userId ? key === `${CONTEXT_PREFIX}${userId}` : key.startsWith(CONTEXT_PREFIX)) {
+          toRemove.push(key);
+        }
+      }
+      for (const k of toRemove) {
+        window.localStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage access errors
     }
   }
 }

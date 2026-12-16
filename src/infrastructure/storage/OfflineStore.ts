@@ -46,7 +46,10 @@ class OfflineStore {
           );
         `);
         return db;
-      })();
+      })().catch((err) => {
+        this.dbPromise = null;
+        throw err;
+      });
     }
     return this.dbPromise;
   }
@@ -177,6 +180,16 @@ class OfflineStore {
       ...c,
       permissions: new Set(c.permissions),
     }));
+  }
+
+  async clearAuthAndCatalogCaches(userId?: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('DELETE FROM catalog_cache');
+    if (userId) {
+      await db.runAsync('DELETE FROM auth_context_cache WHERE user_id = ?', userId);
+    } else {
+      await db.runAsync('DELETE FROM auth_context_cache');
+    }
   }
 }
 

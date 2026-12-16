@@ -15,7 +15,7 @@ export interface IAuthRepository {
   verifyActiveSession(token: string): Promise<boolean>;
   releaseActiveSession(token: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
-  loadMemberContexts(): Promise<MemberContext[]>;
+  loadMemberContexts(userId?: string): Promise<MemberContext[]>;
   createBusiness(name: string, businessType?: string): Promise<string>;
 }
 
@@ -94,10 +94,13 @@ export class SupabaseAuthRepository implements IAuthRepository {
     if (error) throw normalizeError(error);
   }
 
-  async loadMemberContexts(): Promise<MemberContext[]> {
-    const { data: userData, error: userErr } = await this.db.auth.getUser();
-    if (userErr) throw normalizeError(userErr);
-    const uid = userData.user?.id;
+  async loadMemberContexts(userId?: string): Promise<MemberContext[]> {
+    let uid = userId;
+    if (!uid) {
+      const { data: userData, error: userErr } = await this.db.auth.getUser();
+      if (userErr) throw normalizeError(userErr);
+      uid = userData.user?.id;
+    }
     if (!uid) return [];
 
     const { data: members, error } = await this.db

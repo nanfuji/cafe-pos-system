@@ -63,7 +63,13 @@ export function normalizeError(err: unknown): AppError {
       return new AppError('AUTH_INVALID_CREDENTIALS', 'Invalid email or password.');
     }
 
-    if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('fetch')) {
+    const lowerMsg = msg.toLowerCase();
+    if (
+      lowerMsg.includes('network') ||
+      lowerMsg.includes('fetch') ||
+      lowerMsg.includes('load failed') ||
+      lowerMsg.includes('offline')
+    ) {
       return new AppError('NETWORK_ERROR', 'Network connection unavailable. Please try again.', true, err);
     }
   }

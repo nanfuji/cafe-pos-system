@@ -28,6 +28,28 @@ export interface InventoryMovementItem {
 export class SupabaseInventoryRepository {
   constructor(private readonly db: SupabaseClient) {}
 
+  async fetchIngredientsList(businessId: string): Promise<IngredientStock[]> {
+    const { data, error } = await this.db
+      .from('ingredients')
+      .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty')
+      .eq('business_id', businessId)
+      .is('archived_at', null)
+      .order('name');
+    if (error) throw normalizeError(error);
+    return (data ?? []).map((i) => ({
+      id: String(i.id),
+      name: String(i.name),
+      unit: i.unit as IngredientUnit,
+      lowStockThreshold: Number(i.low_stock_threshold),
+      substitutePrice: i.substitute_price === null ? null : Number(i.substitute_price),
+      substituteQty:
+        i.substitute_qty === null || i.substitute_qty === undefined ? null : Number(i.substitute_qty),
+      addonPrice: i.addon_price === null || i.addon_price === undefined ? null : Number(i.addon_price),
+      addonQty: i.addon_qty === null || i.addon_qty === undefined ? null : Number(i.addon_qty),
+      quantity: 0,
+    }));
+  }
+
   async fetchIngredientsWithStock(businessId: string, branchId: string): Promise<IngredientStock[]> {
     const [ingRes, stkRes] = await Promise.all([
       this.db

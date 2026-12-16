@@ -26,6 +26,7 @@ import {
   SupabaseOrderRepository,
 } from '../../infrastructure/repositories/OrderRepository';
 import { offlineStore, OutboxOrder } from '../../infrastructure/storage/OfflineStore';
+import { syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -154,7 +155,7 @@ export function OrdersScreen() {
         repo.fetchRecentOrders(activeBranch.id, {
           startIso: win.startIso,
           endIso: win.endIso,
-          ascending: sortAsc,
+          ascending: false,
         }),
         repo.fetchRegisterSummary(activeBranch.id, regStart, regEnd, win.shiftDate),
         repo.fetchExpenses(activeBranch.id, win.shiftDate),
@@ -169,7 +170,12 @@ export function OrdersScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeBranch, activeContext, dateFilter, customDate, sortAsc, repo]);
+  }, [activeBranch, activeContext, dateFilter, customDate, repo]);
+
+  const sortedOrders = useMemo(
+    () => (sortAsc ? [...orders].reverse() : orders),
+    [orders, sortAsc]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -181,31 +187,15 @@ export function OrdersScreen() {
     if (!activeContext || !activeBranch || syncing) return;
     setSyncing(true);
     setErrorMsg(null);
-    let failedCount = 0;
     try {
-      const latest = (await offlineStore.listPendingOrders(activeContext.business.id)).filter(
-        (p) => p.branchId === activeBranch.id
-      );
-      for (const item of latest) {
-        await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
-        try {
-          await repo.createOrder({
-            ...item.payload,
-            createdAt: item.payload.createdAt ?? item.createdAt,
-          });
-          await offlineStore.removeConfirmed(item.idempotencyKey);
-        } catch (err) {
-          const norm = normalizeError(err);
-          await offlineStore.setStatus(item.idempotencyKey, 'failed', norm.userMessage);
-          failedCount += 1;
-          if (norm.retryable) {
-            setErrorMsg(`Sync paused: ${norm.userMessage}`);
-            break;
-          }
-        }
-      }
-      if (failedCount > 0) {
-        setErrorMsg(`${failedCount} offline order(s) failed to sync.`);
+      const res = await syncPendingOutbox({
+        businessId: activeContext.business.id,
+        branchId: activeBranch.id,
+        includeFailed: true,
+        orderRepo: repo,
+      });
+      if (res.failed > 0) {
+        setErrorMsg(`${res.failed} offline order(s) failed to sync.`);
       }
       await loadOrders();
     } finally {
@@ -386,12 +376,7 @@ export function OrdersScreen() {
       </View>
 
       {dateFilter === 'custom' ? (
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
-          <View style={{ flex: 1 }}>
-            <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
-          </View>
-          <Button label="Apply" onPress={loadOrders} style={{ marginBottom: theme.spacing.md }} />
-        </View>
+        <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
       ) : null}
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
@@ -409,7 +394,7 @@ export function OrdersScreen() {
       ) : null}
 
       <FlatList
-        data={orders}
+        data={sortedOrders}
         keyExtractor={(o) => o.id}
         refreshing={loading || loadingDetail}
         onRefresh={loadOrders}

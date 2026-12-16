@@ -136,12 +136,7 @@ export function ShiftLogsScreen() {
       </View>
 
       {dateFilter === 'custom' ? (
-        <View style={styles.customRow}>
-          <View style={{ flex: 1 }}>
-            <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
-          </View>
-          <Button label="Apply" onPress={loadShifts} style={{ marginBottom: theme.spacing.md }} />
-        </View>
+        <DatePickerField label="Date" value={customDate} onChange={setCustomDate} />
       ) : null}
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}

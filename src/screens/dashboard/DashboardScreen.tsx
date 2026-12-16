@@ -65,6 +65,8 @@ export function DashboardScreen() {
   const [range, setRange] = useState<RangeKey>('7d');
   const [customFrom, setCustomFrom] = useState(getTodayYmd);
   const [customTo, setCustomTo] = useState(getTodayYmd);
+  const [appliedFrom, setAppliedFrom] = useState(getTodayYmd);
+  const [appliedTo, setAppliedTo] = useState(getTodayYmd);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -75,7 +77,7 @@ export function DashboardScreen() {
       setLoading(false);
       return;
     }
-    const win = getDateWindow(range, customFrom, customTo);
+    const win = getDateWindow(range, appliedFrom, appliedTo);
     if (!win) {
       setErrorMsg('Enter valid dates as YYYY-MM-DD (To must be on or after From).');
       setLoading(false);
@@ -91,7 +93,7 @@ export function DashboardScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeBranch, range, customFrom, customTo, repo]);
+  }, [activeBranch, range, appliedFrom, appliedTo, repo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -158,7 +160,13 @@ export function DashboardScreen() {
                 <DatePickerField label="To" value={customTo} onChange={setCustomTo} />
               </View>
             </View>
-            <Button label="Apply Date Filter" onPress={load} />
+            <Button
+              label="Apply Date Filter"
+              onPress={() => {
+                setAppliedFrom(customFrom);
+                setAppliedTo(customTo);
+              }}
+            />
           </Card>
         ) : null}
 

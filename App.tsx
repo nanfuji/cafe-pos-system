@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, ImageSourcePropType, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, ImageSourcePropType, Platform, Pressable, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { NavigationContainer } from '@react-navigation/native';
 import { BottomTabBarProps, createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -48,7 +48,6 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       {state.routes.map((route, index) => {
         const focused = state.index === index;
         const label = descriptors[route.key]?.options.title ?? route.name;
-        const tintColor = focused ? theme.colors.textInverse : theme.colors.textSecondary;
         const icon = TAB_ICONS[route.name];
         return (
           <Pressable

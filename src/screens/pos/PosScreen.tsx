@@ -32,6 +32,11 @@ import { canQueueOffline } from '../../domain/services/OutboxPolicy';
 import { SupabaseCatalogRepository } from '../../infrastructure/repositories/CatalogRepository';
 import { CreateOrderInput, SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
 import { offlineStore } from '../../infrastructure/storage/OfflineStore';
+import {
+  isCatalogFresh,
+  markCatalogFresh,
+  syncPendingOutbox,
+} from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -118,30 +123,15 @@ export function PosScreen() {
     if (!activeContext || syncing) return;
     setSyncing(true);
     setErrorMsg(null);
-    let failedCount = 0;
     try {
-      const list = await offlineStore.listPendingOrders(activeContext.business.id);
-      for (const item of list) {
-        await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);
-        try {
-          await orderRepo.createOrder({
-            ...item.payload,
-            createdAt: item.payload.createdAt ?? item.createdAt,
-          });
-          await offlineStore.removeConfirmed(item.idempotencyKey);
-        } catch (err) {
-          const norm = normalizeError(err);
-          await offlineStore.setStatus(item.idempotencyKey, 'failed', norm.userMessage);
-          failedCount += 1;
-          if (norm.retryable) {
-            setErrorMsg(`Sync paused: ${norm.userMessage}`);
-            break;
-          }
-        }
-      }
-      if (failedCount > 0) {
-        setErrorMsg(`${failedCount} offline order(s) failed to sync. Check Orders tab.`);
-      } else {
+      const res = await syncPendingOutbox({
+        businessId: activeContext.business.id,
+        includeFailed: true,
+        orderRepo,
+      });
+      if (res.failed > 0) {
+        setErrorMsg(`${res.failed} offline order(s) failed to sync. Check Orders tab.`);
+      } else if (!res.skippedDueToLock) {
         setOfflineBanner(null);
       }
       await refreshPending();
@@ -150,7 +140,7 @@ export function PosScreen() {
     }
   }, [activeContext, orderRepo, refreshPending, syncing]);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (force = false) => {
     if (!activeContext) return;
     setErrorMsg(null);
     setOfflineBanner(null);
@@ -170,6 +160,10 @@ export function PosScreen() {
       // Ignore cache read error
     }
 
+    if (!force && hasCached && isCatalogFresh(activeContext.business.id, 60_000)) {
+      return;
+    }
+
     if (!hasCached) setLoading(true);
     try {
       const snap = await catalogRepo.fetchCatalog(activeContext.business.id);
@@ -178,6 +172,7 @@ export function PosScreen() {
       setSubstitutes(snap.substitutes);
       setAddons(snap.addons ?? []);
       await offlineStore.saveCatalog(activeContext.business.id, snap);
+      markCatalogFresh(activeContext.business.id);
     } catch (e) {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR' && hasCached) {
@@ -194,16 +189,13 @@ export function PosScreen() {
     useCallback(() => {
       void loadCatalog();
       void refreshPending();
-    }, [loadCatalog, refreshPending])
+      if (pendingCount === 0) return undefined;
+      const t = setInterval(() => {
+        void refreshPending();
+      }, 5_000);
+      return () => clearInterval(t);
+    }, [loadCatalog, refreshPending, pendingCount])
   );
-
-  useEffect(() => {
-    if (pendingCount === 0) return;
-    const t = setInterval(() => {
-      void refreshPending();
-    }, 5_000);
-    return () => clearInterval(t);
-  }, [pendingCount, refreshPending]);
 
   // HIGH-001: clear cart and checkout state when switching business or branch
   useEffect(() => {
@@ -640,7 +632,7 @@ export function PosScreen() {
             numColumns={isTablet ? 3 : 2}
             key={isTablet ? 'tablet-3' : 'phone-2'}
             refreshing={loading}
-            onRefresh={loadCatalog}
+            onRefresh={() => loadCatalog(true)}
             initialNumToRender={12}
             maxToRenderPerBatch={12}
             windowSize={5}
@@ -1176,7 +1168,6 @@ const styles = StyleSheet.create({
   },
   qtyBtnText: { fontSize: 18, fontWeight: '700', color: theme.colors.primary },
   qtyValue: { minWidth: 20, textAlign: 'center', fontWeight: '700' },
-  discountRow: { flexDirection: 'row', marginTop: theme.spacing.md },
   totalsBox: {
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
