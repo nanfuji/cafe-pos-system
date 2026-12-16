@@ -712,11 +712,12 @@ export function PosScreen() {
       </Modal>
 
       {/* Product customization modal */}
-      <Modal visible={Boolean(customizing)} animationType="slide" transparent>
+      <Modal visible={Boolean(customizing)} animationType="slide" transparent onRequestClose={() => setCustomizing(null)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCustomizing(null)} />
           <Card style={{ ...styles.modalCard, maxHeight: '92%' }}>
             <Text style={styles.modalTitle}>{customizing?.name}</Text>
             {customError ? <Banner message={customError} tone="danger" /> : null}
@@ -892,11 +893,23 @@ export function PosScreen() {
       </Modal>
 
       {/* Payment modal */}
-      <Modal visible={checkoutOpen} animationType="slide" transparent>
+      <Modal
+        visible={checkoutOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!submitting) setCheckoutOpen(false);
+        }}
+      >
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            disabled={submitting}
+            onPress={() => setCheckoutOpen(false)}
+          />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: '100%' }}>
               <Text style={styles.modalTitle}>
@@ -991,11 +1004,12 @@ export function PosScreen() {
       </Modal>
 
       {/* Per-Item Discount (%) Modal */}
-      <Modal visible={Boolean(discountItem)} animationType="fade" transparent>
+      <Modal visible={Boolean(discountItem)} animationType="fade" transparent onRequestClose={() => setDiscountItem(null)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDiscountItem(null)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Discount · {discountItem?.product.name}</Text>
@@ -1022,8 +1036,9 @@ export function PosScreen() {
       </Modal>
 
       {/* Receipt modal */}
-      <Modal visible={Boolean(receipt)} animationType="fade" transparent>
+      <Modal visible={Boolean(receipt)} animationType="fade" transparent onRequestClose={() => setReceipt(null)}>
         <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setReceipt(null)} />
           <Card style={styles.modalCard}>
             <Text style={styles.modalTitle}>Order Complete</Text>
             {receipt ? (

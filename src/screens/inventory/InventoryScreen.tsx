@@ -524,11 +524,12 @@ export function InventoryScreen() {
       )}
 
       {/* New Ingredient Modal */}
-      <Modal visible={addOpen} animationType="slide" transparent>
+      <Modal visible={addOpen} animationType="slide" transparent onRequestClose={() => setAddOpen(false)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setAddOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>New Ingredient</Text>
@@ -623,11 +624,12 @@ export function InventoryScreen() {
       </Modal>
 
       {/* Manage Ingredient Modal (Adjust Stock | Edit Details | Delete) */}
-      <Modal visible={Boolean(managing)} animationType="slide" transparent>
+      <Modal visible={Boolean(managing)} animationType="slide" transparent onRequestClose={() => setManaging(null)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setManaging(null)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <View style={styles.modalHeaderRow}>

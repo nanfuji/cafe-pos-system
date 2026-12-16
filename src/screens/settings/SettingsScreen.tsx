@@ -335,8 +335,9 @@ export function SettingsScreen() {
       </ScrollView>
 
       {/* Modify Business Modal (Add Business / Delete Business) */}
-      <Modal visible={modifyBizOpen} animationType="slide" transparent>
+      <Modal visible={modifyBizOpen} animationType="slide" transparent onRequestClose={() => setModifyBizOpen(false)}>
         <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setModifyBizOpen(false)} />
           <Card style={styles.modalCard}>
             <Text style={styles.modalTitle}>Modify Business</Text>
             <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>
@@ -385,8 +386,9 @@ export function SettingsScreen() {
       </Modal>
 
       {/* Rename Business Modal */}
-      <Modal visible={renameOpen} animationType="slide" transparent>
+      <Modal visible={renameOpen} animationType="slide" transparent onRequestClose={() => setRenameOpen(false)}>
         <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setRenameOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Rename Business</Text>
@@ -407,8 +409,9 @@ export function SettingsScreen() {
       </Modal>
 
       {/* New Business Modal */}
-      <Modal visible={bizOpen} animationType="slide" transparent>
+      <Modal visible={bizOpen} animationType="slide" transparent onRequestClose={() => setBizOpen(false)}>
         <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setBizOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>New Cafe / Business</Text>
@@ -429,8 +432,9 @@ export function SettingsScreen() {
       </Modal>
 
       {/* Tax & Currency Settings Modal */}
-      <Modal visible={taxOpen} animationType="slide" transparent>
+      <Modal visible={taxOpen} animationType="slide" transparent onRequestClose={() => setTaxOpen(false)}>
         <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTaxOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Business Settings</Text>
@@ -452,8 +456,9 @@ export function SettingsScreen() {
       </Modal>
 
       {/* Add Member Modal */}
-      <Modal visible={inviteOpen} animationType="slide" transparent>
+      <Modal visible={inviteOpen} animationType="slide" transparent onRequestClose={() => setInviteOpen(false)}>
         <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setInviteOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Add Team Member</Text>
@@ -491,8 +496,20 @@ export function SettingsScreen() {
         </KeyboardAvoidingView>
       </Modal>
       {/* Manage Team Member Modal */}
-      <Modal visible={Boolean(managingMember)} animationType="slide" transparent>
+      <Modal
+        visible={Boolean(managingMember)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => {
+          if (!busy) setManagingMember(null);
+        }}
+      >
         <View style={styles.backdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            disabled={busy}
+            onPress={() => setManagingMember(null)}
+          />
           <Card style={styles.modalCard}>
             <Text style={styles.modalTitle}>Manage · {managingMember?.fullName}</Text>
             <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>

@@ -552,8 +552,9 @@ export function OrdersScreen() {
       />
 
       {/* Order Details Modal */}
-      <Modal visible={Boolean(selectedOrder)} animationType="slide" transparent>
+      <Modal visible={Boolean(selectedOrder)} animationType="slide" transparent onRequestClose={() => setSelectedOrder(null)}>
         <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedOrder(null)} />
           <Card style={styles.modalCard}>
             <ScrollView>
               {selectedOrder ? (
@@ -684,11 +685,12 @@ export function OrdersScreen() {
       </Modal>
 
       {/* Add Shop Expense Modal */}
-      <Modal visible={expenseOpen} animationType="slide" transparent>
+      <Modal visible={expenseOpen} animationType="slide" transparent onRequestClose={() => setExpenseOpen(false)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setExpenseOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
@@ -738,11 +740,12 @@ export function OrdersScreen() {
       </Modal>
 
       {/* Petty Cash Modal (Owner/Admin only) */}
-      <Modal visible={pettyOpen} animationType="slide" transparent>
+      <Modal visible={pettyOpen} animationType="slide" transparent onRequestClose={() => setPettyOpen(false)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPettyOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.modalTitle}>Set Petty Cash (Drawer Float)</Text>

@@ -82,8 +82,9 @@ export function DatePickerField({
         <Text style={styles.triggerHint}>Calendar</Text>
       </Pressable>
 
-      <Modal visible={open} animationType="fade" transparent>
+      <Modal visible={open} animationType="fade" transparent onRequestClose={() => setOpen(false)}>
         <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
           <Card style={styles.modalCard}>
             <View style={styles.calHeader}>
               <Pressable onPress={prevMonth} style={styles.navBtn}>

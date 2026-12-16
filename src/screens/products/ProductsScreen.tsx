@@ -290,11 +290,12 @@ export function ProductsScreen() {
         )}
       />
 
-      <Modal visible={modalOpen} animationType="slide" transparent>
+      <Modal visible={modalOpen} animationType="slide" transparent onRequestClose={() => setModalOpen(false)}>
         <KeyboardAvoidingView
           style={styles.backdrop}
           behavior={Platform.OS === 'web' ? undefined : 'padding'}
         >
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setModalOpen(false)} />
           <Card style={styles.modalCard}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: theme.spacing.md }}>
