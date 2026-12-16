@@ -115,10 +115,7 @@ export function DashboardScreen() {
 
   return (
     <Screen>
-      <ScrollView
-        contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
-      >
+      <View style={styles.topSection}>
         <View style={styles.header}>
           <View>
             <Text style={styles.title}>Dashboard</Text>
@@ -144,6 +141,12 @@ export function DashboardScreen() {
             </Pressable>
           ))}
         </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.container}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
+      >
 
         {range === 'custom' ? (
           <Card>
@@ -310,7 +313,17 @@ export function DashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: theme.spacing.lg, gap: theme.spacing.md },
+  topSection: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.lg,
+    paddingBottom: theme.spacing.md,
+    gap: theme.spacing.md,
+  },
+  container: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingBottom: theme.spacing.lg,
+    gap: theme.spacing.md,
+  },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 22, fontWeight: '700', color: theme.colors.primary },
   sub: { fontSize: 13, color: theme.colors.textSecondary },
