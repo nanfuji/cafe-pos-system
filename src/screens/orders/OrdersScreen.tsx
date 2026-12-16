@@ -357,7 +357,6 @@ export function OrdersScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Orders & Register</Text>
-        <Button label="Refresh" variant="secondary" onPress={loadOrders} />
       </View>
 
       <View style={styles.controlsRow}>

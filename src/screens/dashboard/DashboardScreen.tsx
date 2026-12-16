@@ -124,7 +124,6 @@ export function DashboardScreen() {
             <Text style={styles.title}>Dashboard</Text>
             <Text style={styles.sub}>{activeBranch?.name ?? 'No branch'}</Text>
           </View>
-          <Button label="Refresh" variant="secondary" onPress={load} />
         </View>
 
         <View style={[styles.chips, { flexWrap: 'wrap' }]}>

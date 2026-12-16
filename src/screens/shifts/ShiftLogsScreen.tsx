@@ -112,7 +112,6 @@ export function ShiftLogsScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Time Logs</Text>
-        <Button label="Refresh" variant="secondary" onPress={loadShifts} />
       </View>
 
       <View style={styles.chips}>

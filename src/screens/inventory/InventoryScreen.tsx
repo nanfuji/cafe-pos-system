@@ -32,7 +32,7 @@ import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-const UNITS: IngredientUnit[] = ['ml', 'g', 'pc', 'shot'];
+const UNITS: IngredientUnit[] = ['ml', 'g', 'pc'];
 type MovDateFilter = 'today' | 'yesterday' | 'all' | 'custom';
 
 function parseYmd(raw: string): Date | null {
@@ -360,21 +360,18 @@ export function InventoryScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Inventory</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Button label="Refresh" variant="secondary" onPress={load} />
-          {canManageInventory ? (
-            <Button
-              label="+ Ingredient"
-              onPress={() => {
-                setFormError(null);
-                setIngSubEnabled(false);
-                setIngAddonEnabled(false);
-                setIngAddonQty('1');
-                setAddOpen(true);
-              }}
-            />
-          ) : null}
-        </View>
+        {canManageInventory ? (
+          <Button
+            label="+ Ingredient"
+            onPress={() => {
+              setFormError(null);
+              setIngSubEnabled(false);
+              setIngAddonEnabled(false);
+              setIngAddonQty('1');
+              setAddOpen(true);
+            }}
+          />
+        ) : null}
       </View>
 
       <View style={styles.chips}>
@@ -638,14 +635,10 @@ export function InventoryScreen() {
                   Manage · {managing?.name}
                 </Text>
                 <Pressable
-                  onPress={() => {
-                    setManageSection((s) => (s === 'adjust' ? 'edit' : 'adjust'));
-                    setFormError(null);
-                  }}
+                  onPress={() => managing && confirmDeleteIngredient(managing)}
+                  hitSlop={8}
                 >
-                  <Text style={styles.editHeaderLink}>
-                    {manageSection === 'adjust' ? 'Edit Ingredient' : 'Adjust Stock'}
-                  </Text>
+                  <Text style={styles.deleteHeaderLink}>Delete Ingredient</Text>
                 </Pressable>
               </View>
               {formError ? <Banner message={formError} tone="danger" /> : null}
@@ -679,6 +672,16 @@ export function InventoryScreen() {
                     maxLength={200}
                     placeholder="Supplier delivery or reason"
                   />
+                  <View style={{ marginTop: theme.spacing.sm }}>
+                    <Button
+                      label="Edit Ingredient"
+                      variant="secondary"
+                      onPress={() => {
+                        setManageSection('edit');
+                        setFormError(null);
+                      }}
+                    />
+                  </View>
                   <View style={styles.actions}>
                     <Button
                       label="Cancel"
@@ -761,6 +764,16 @@ export function InventoryScreen() {
                       />
                     </>
                   ) : null}
+                  <View style={{ marginTop: theme.spacing.sm }}>
+                    <Button
+                      label="Adjust Stock"
+                      variant="secondary"
+                      onPress={() => {
+                        setManageSection('adjust');
+                        setFormError(null);
+                      }}
+                    />
+                  </View>
                   <View style={styles.actions}>
                     <Button
                       label="Cancel"
@@ -773,13 +786,6 @@ export function InventoryScreen() {
                       onPress={handleSaveEdit}
                       loading={busy}
                       style={{ flex: 1 }}
-                    />
-                  </View>
-                  <View style={{ marginTop: theme.spacing.md }}>
-                    <Button
-                      label="Delete Ingredient"
-                      variant="danger"
-                      onPress={() => managing && confirmDeleteIngredient(managing)}
                     />
                   </View>
                 </>
@@ -845,10 +851,10 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.md,
     gap: 8,
   },
-  editHeaderLink: {
+  deleteHeaderLink: {
     fontSize: 13,
     fontWeight: '700',
-    color: theme.colors.accent,
+    color: theme.colors.danger,
   },
   label: { fontSize: 13, fontWeight: '600', color: theme.colors.textSecondary, marginBottom: 6 },
   switchRow: {

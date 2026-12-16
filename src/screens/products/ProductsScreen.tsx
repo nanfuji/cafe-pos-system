@@ -253,10 +253,7 @@ export function ProductsScreen() {
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
         <Text style={styles.title}>Products</Text>
-        <View style={styles.btnGroup}>
-          <Button label="Refresh" variant="secondary" onPress={load} />
-          {canManage ? <Button label="+ Add Product" onPress={openCreateModal} /> : null}
-        </View>
+        {canManage ? <Button label="+ Add Product" onPress={openCreateModal} /> : null}
       </View>
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}

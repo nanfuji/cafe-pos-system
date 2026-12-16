@@ -572,7 +572,6 @@ export function PosScreen() {
           <Text style={styles.bizName}>{activeContext?.business.name ?? 'Cafe POS'}</Text>
           <Text style={styles.branchName}>{activeBranch?.name ?? 'No active branch'}</Text>
         </View>
-        <Button label="Refresh" variant="secondary" onPress={loadCatalog} />
       </View>
 
       {offlineBanner ? (
