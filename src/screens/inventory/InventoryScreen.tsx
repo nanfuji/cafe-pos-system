@@ -28,48 +28,19 @@ import {
   InventoryMovementItem,
   SupabaseInventoryRepository,
 } from '../../infrastructure/repositories/InventoryRepository';
+import {
+  getSimpleDateWindow,
+  getTodayYmd,
+  SimpleDateFilter,
+} from '../../core/utils/dateUtils';
 import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
 const UNITS: IngredientUnit[] = ['ml', 'g', 'pc'];
-type MovDateFilter = 'today' | 'yesterday' | 'all' | 'custom';
-
-function parseYmd(raw: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
-  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
-    return null;
-  }
-  return d;
-}
-
-function getTodayYmd(): string {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-}
-
-function getMovWindow(
-  filter: MovDateFilter,
-  customDate: string
-): { startIso?: string; endIso?: string } | null {
-  if (filter === 'all') return {};
-  if (filter === 'custom') {
-    const start = parseYmd(customDate);
-    if (!start) return null;
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { startIso: start.toISOString(), endIso: end.toISOString() };
-  }
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  if (filter === 'yesterday') start.setDate(start.getDate() - 1);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+type MovDateFilter = SimpleDateFilter;
+const MOVEMENTS_PAGE_SIZE = 50;
 
 export function InventoryScreen() {
   const { activeContext, activeBranch, hasPermission } = useAuth();
@@ -116,11 +87,16 @@ export function InventoryScreen() {
   const [editAddonEnabled, setEditAddonEnabled] = useState(false);
   const [editAddonPrice, setEditAddonPrice] = useState('');
   const [editAddonQty, setEditAddonQty] = useState('1');
+  const [ingIsBaseMilk, setIngIsBaseMilk] = useState(false);
+  const [editIsBaseMilk, setEditIsBaseMilk] = useState(false);
+  const [hasMoreMovements, setHasMoreMovements] = useState(false);
+  const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeContext || !activeBranch) {
       setItems([]);
       setMovements([]);
+      setHasMoreMovements(false);
       setLoading(false);
       return;
     }
@@ -134,7 +110,7 @@ export function InventoryScreen() {
         );
         setItems(stockList);
       } else {
-        const win = getMovWindow(movFilter, customDate);
+        const win = getSimpleDateWindow(movFilter, customDate);
         if (!win) {
           setErrorMsg('Enter a valid date as YYYY-MM-DD.');
           setLoading(false);
@@ -144,8 +120,11 @@ export function InventoryScreen() {
           startIso: win.startIso,
           endIso: win.endIso,
           ascending: false,
+          limit: MOVEMENTS_PAGE_SIZE,
+          offset: 0,
         });
         setMovements(movList);
+        setHasMoreMovements(movList.length === MOVEMENTS_PAGE_SIZE);
       }
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
@@ -153,6 +132,28 @@ export function InventoryScreen() {
       setLoading(false);
     }
   }, [activeContext, activeBranch, tab, movFilter, customDate, repo]);
+
+  const loadMoreMovements = useCallback(async () => {
+    if (!activeBranch || loadingMoreMovements || !hasMoreMovements) return;
+    const win = getSimpleDateWindow(movFilter, customDate);
+    if (!win) return;
+    setLoadingMoreMovements(true);
+    try {
+      const more = await repo.fetchMovements(activeBranch.id, {
+        startIso: win.startIso,
+        endIso: win.endIso,
+        ascending: false,
+        limit: MOVEMENTS_PAGE_SIZE,
+        offset: movements.length,
+      });
+      setMovements((prev) => [...prev, ...more]);
+      setHasMoreMovements(more.length === MOVEMENTS_PAGE_SIZE);
+    } catch (e) {
+      setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setLoadingMoreMovements(false);
+    }
+  }, [activeBranch, loadingMoreMovements, hasMoreMovements, movFilter, customDate, repo, movements.length]);
 
   const sortedMovements = useMemo(
     () => (sortAsc ? [...movements].reverse() : movements),
@@ -180,6 +181,7 @@ export function InventoryScreen() {
     setEditAddonEnabled(item.addonPrice !== null);
     setEditAddonPrice(item.addonPrice !== null ? (item.addonPrice / 100).toFixed(2) : '30.00');
     setEditAddonQty(item.addonQty !== null ? String(item.addonQty) : '1');
+    setEditIsBaseMilk(item.isBaseMilk);
     setFormError(null);
   };
 
@@ -237,6 +239,7 @@ export function InventoryScreen() {
         substituteQty: subQtyVal,
         addonPrice: addonCentavos,
         addonQty: addonQtyVal,
+        isBaseMilk: ingIsBaseMilk,
       });
       setAddOpen(false);
       setIngName('');
@@ -244,6 +247,7 @@ export function InventoryScreen() {
       setIngSubQty('');
       setIngAddonEnabled(false);
       setIngAddonQty('1');
+      setIngIsBaseMilk(false);
       invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
@@ -338,6 +342,7 @@ export function InventoryScreen() {
         substituteQty: subQtyVal,
         addonPrice: addonCentavos,
         addonQty: addonQtyVal,
+        isBaseMilk: editIsBaseMilk,
       });
       setManaging(null);
       if (activeContext) invalidateCatalogCache(activeContext.business.id);
@@ -382,6 +387,7 @@ export function InventoryScreen() {
               setIngSubEnabled(false);
               setIngAddonEnabled(false);
               setIngAddonQty('1');
+              setIngIsBaseMilk(false);
               setAddOpen(true);
             }}
           />
@@ -531,6 +537,18 @@ export function InventoryScreen() {
               </View>
             </Card>
           )}
+          ListFooterComponent={
+            hasMoreMovements ? (
+              <View style={{ paddingVertical: theme.spacing.md }}>
+                <Button
+                  label="Load More History"
+                  variant="secondary"
+                  onPress={loadMoreMovements}
+                  loading={loadingMoreMovements}
+                />
+              </View>
+            ) : undefined
+          }
         />
       )}
 
@@ -571,6 +589,10 @@ export function InventoryScreen() {
                 onChangeText={setIngThreshold}
                 keyboardType="decimal-pad"
               />
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Base Milk (replaced on substitute)</Text>
+                <Switch value={ingIsBaseMilk} onValueChange={setIngIsBaseMilk} />
+              </View>
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>Enable Sub Price (e.g. Oat Milk)</Text>
                 <Switch value={ingSubEnabled} onValueChange={setIngSubEnabled} />
@@ -733,6 +755,10 @@ export function InventoryScreen() {
                     onChangeText={setEditThreshold}
                     keyboardType="decimal-pad"
                   />
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchLabel}>Base Milk (replaced on substitute)</Text>
+                    <Switch value={editIsBaseMilk} onValueChange={setEditIsBaseMilk} />
+                  </View>
                   <View style={styles.switchRow}>
                     <Text style={styles.switchLabel}>Enable Sub Price</Text>
                     <Switch value={editSubEnabled} onValueChange={setEditSubEnabled} />

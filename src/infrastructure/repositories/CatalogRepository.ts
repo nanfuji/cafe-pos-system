@@ -220,29 +220,11 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
     return String(data);
   }
 
-  async archiveProduct(businessId: string, productId: string, categoryId: string | null): Promise<void> {
-    const nowIso = new Date().toISOString();
-    const { error } = await this.db
-      .from('products')
-      .update({ archived_at: nowIso })
-      .eq('id', productId)
-      .eq('business_id', businessId);
+  async archiveProduct(businessId: string, productId: string, _categoryId?: string | null): Promise<void> {
+    const { error } = await this.db.rpc('archive_product', {
+      p_business: businessId,
+      p_product_id: productId,
+    });
     if (error) throw normalizeError(error);
-
-    if (categoryId) {
-      const { count, error: countErr } = await this.db
-        .from('products')
-        .select('id', { count: 'exact', head: true })
-        .eq('business_id', businessId)
-        .eq('category_id', categoryId)
-        .is('archived_at', null);
-      if (!countErr && (count ?? 0) === 0) {
-        await this.db
-          .from('categories')
-          .update({ archived_at: nowIso })
-          .eq('id', categoryId)
-          .eq('business_id', businessId);
-      }
-    }
   }
 }

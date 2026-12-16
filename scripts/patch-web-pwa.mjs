@@ -22,7 +22,7 @@ html = html
     'height: 100%;\n      }',
     'height: 100%;\n        background-color: #F6EFE6;\n      }'
   )
-  .replace('<title>Astro POS</title>', `<title>Astro</title>${pwaHead}`);
+  .replace(/<title>[^<]*<\/title>/, `<title>Astro</title>${pwaHead}`);
 
 fs.writeFileSync(htmlPath, html, 'utf8');
 console.log('Patched dist/index.html with iOS Safari PWA tags.');

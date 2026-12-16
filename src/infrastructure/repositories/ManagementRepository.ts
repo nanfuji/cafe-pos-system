@@ -255,14 +255,17 @@ export class SupabaseManagementRepository {
 
   async fetchShiftLogs(
     businessId: string,
-    options: { startIso?: string; endIso?: string } = {}
+    options: { startIso?: string; endIso?: string; limit?: number; offset?: number } = {}
   ): Promise<ShiftLogItem[]> {
+    const limit = options.limit ?? 50;
+    const offset = options.offset ?? 0;
+
     let query = this.db
       .from('employee_shifts')
       .select('id, user_id, clock_in_at, clock_out_at')
       .eq('business_id', businessId)
       .order('clock_in_at', { ascending: false })
-      .limit(200);
+      .range(offset, offset + limit - 1);
 
     if (options.startIso) query = query.gte('clock_in_at', options.startIso);
     if (options.endIso) query = query.lt('clock_in_at', options.endIso);

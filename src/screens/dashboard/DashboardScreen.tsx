@@ -9,54 +9,16 @@ import {
   DashboardSummary,
   SupabaseManagementRepository,
 } from '../../infrastructure/repositories/ManagementRepository';
+import {
+  DashboardRangeKey,
+  getDashboardRangeWindow,
+  getTodayYmd,
+} from '../../core/utils/dateUtils';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type RangeKey = 'today' | 'yesterday' | '7d' | 'custom';
-
-function parseYmd(raw: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
-  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
-    return null;
-  }
-  return d;
-}
-
-function getTodayYmd(): string {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-}
-
-function getDateWindow(
-  range: RangeKey,
-  customFrom: string,
-  customTo: string
-): { startIso: string; endIso: string } | null {
-  const now = new Date();
-  if (range === 'custom') {
-    const start = parseYmd(customFrom);
-    if (!start) return null;
-    const endBase = customTo.trim() ? parseYmd(customTo) : start;
-    if (!endBase || endBase < start) return null;
-    const end = new Date(endBase);
-    end.setDate(end.getDate() + 1);
-    return { startIso: start.toISOString(), endIso: end.toISOString() };
-  }
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  if (range === 'yesterday') {
-    start.setDate(start.getDate() - 1);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { startIso: start.toISOString(), endIso: end.toISOString() };
-  }
-  if (range === '7d') start.setDate(start.getDate() - 6);
-  const end = new Date(now.getTime() + 60_000);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+type RangeKey = DashboardRangeKey;
 
 export function DashboardScreen() {
   const { activeContext, activeBranch } = useAuth();
@@ -77,7 +39,7 @@ export function DashboardScreen() {
       setLoading(false);
       return;
     }
-    const win = getDateWindow(range, appliedFrom, appliedTo);
+    const win = getDashboardRangeWindow(range, appliedFrom, appliedTo);
     if (!win) {
       setErrorMsg('Enter valid dates as YYYY-MM-DD (To must be on or after From).');
       setLoading(false);

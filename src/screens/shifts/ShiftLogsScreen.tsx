@@ -9,45 +9,16 @@ import {
   SupabaseManagementRepository,
 } from '../../infrastructure/repositories/ManagementRepository';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
+import {
+  getSimpleDateWindow,
+  getTodayYmd,
+  SimpleDateFilter,
+} from '../../core/utils/dateUtils';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type ShiftDateFilter = 'today' | 'yesterday' | 'custom' | 'all';
-
-function parseYmd(raw: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
-  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
-    return null;
-  }
-  return d;
-}
-
-function getTodayYmd(): string {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-}
-
-function getShiftWindow(
-  filter: ShiftDateFilter,
-  customDate: string
-): { startIso?: string; endIso?: string } | null {
-  if (filter === 'all') return {};
-  if (filter === 'custom') {
-    const start = parseYmd(customDate);
-    if (!start) return null;
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { startIso: start.toISOString(), endIso: end.toISOString() };
-  }
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  if (filter === 'yesterday') start.setDate(start.getDate() - 1);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+type ShiftDateFilter = SimpleDateFilter;
+const SHIFTS_PAGE_SIZE = 50;
 
 function formatDuration(clockInIso: string, clockOutIso: string | null): string {
   const startMs = new Date(clockInIso).getTime();
@@ -66,11 +37,13 @@ export function ShiftLogsScreen() {
   const [customDate, setCustomDate] = useState(getTodayYmd);
   const [shifts, setShifts] = useState<ShiftLogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadShifts = useCallback(async () => {
     if (!activeContext) return;
-    const win = getShiftWindow(dateFilter, customDate);
+    const win = getSimpleDateWindow(dateFilter, customDate);
     if (!win) {
       setErrorMsg('Select a valid date.');
       setLoading(false);
@@ -79,14 +52,39 @@ export function ShiftLogsScreen() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await repo.fetchShiftLogs(activeContext.business.id, win);
+      const list = await repo.fetchShiftLogs(activeContext.business.id, {
+        ...win,
+        limit: SHIFTS_PAGE_SIZE,
+        offset: 0,
+      });
       setShifts(list);
+      setHasMore(list.length === SHIFTS_PAGE_SIZE);
     } catch (e) {
       setErrorMsg(normalizeError(e).userMessage);
     } finally {
       setLoading(false);
     }
   }, [activeContext, dateFilter, customDate, repo]);
+
+  const loadMoreShifts = useCallback(async () => {
+    if (!activeContext || loadingMore || !hasMore) return;
+    const win = getSimpleDateWindow(dateFilter, customDate);
+    if (!win) return;
+    setLoadingMore(true);
+    try {
+      const more = await repo.fetchShiftLogs(activeContext.business.id, {
+        ...win,
+        limit: SHIFTS_PAGE_SIZE,
+        offset: shifts.length,
+      });
+      setShifts((prev) => [...prev, ...more]);
+      setHasMore(more.length === SHIFTS_PAGE_SIZE);
+    } catch (e) {
+      setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [activeContext, loadingMore, hasMore, dateFilter, customDate, repo, shifts.length]);
 
   useFocusEffect(
     useCallback(() => {
@@ -194,6 +192,18 @@ export function ShiftLogsScreen() {
             </Card>
           );
         }}
+        ListFooterComponent={
+          hasMore ? (
+            <View style={{ paddingVertical: theme.spacing.md }}>
+              <Button
+                label="Load More Shifts"
+                variant="secondary"
+                onPress={loadMoreShifts}
+                loading={loadingMore}
+              />
+            </View>
+          ) : undefined
+        }
       />
     </Screen>
   );

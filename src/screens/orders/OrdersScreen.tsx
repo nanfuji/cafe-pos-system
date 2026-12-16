@@ -25,68 +25,15 @@ import {
   RegisterSummary,
   SupabaseOrderRepository,
 } from '../../infrastructure/repositories/OrderRepository';
+import { getDayWindow, getTodayYmd, SimpleDateFilter } from '../../core/utils/dateUtils';
 import { offlineStore, OutboxOrder } from '../../infrastructure/storage/OfflineStore';
 import { syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
-type DateFilter = 'today' | 'yesterday' | 'all' | 'custom';
-
-function getTodayYmd(): string {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
-}
-
-function parseYmd(raw: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
-  if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
-  if (d.getFullYear() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) {
-    return null;
-  }
-  return d;
-}
-
-function getDayWindow(
-  filter: DateFilter,
-  customDate: string
-): {
-  startIso?: string;
-  endIso?: string;
-  shiftDate?: string;
-} | null {
-  if (filter === 'all') {
-    return { shiftDate: undefined };
-  }
-
-  if (filter === 'custom') {
-    const start = parseYmd(customDate);
-    if (!start) return null;
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return {
-      startIso: start.toISOString(),
-      endIso: end.toISOString(),
-      shiftDate: customDate.trim(),
-    };
-  }
-
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  if (filter === 'yesterday') start.setDate(start.getDate() - 1);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-
-  const sy = start.getFullYear();
-  const sm = String(start.getMonth() + 1).padStart(2, '0');
-  const sd = String(start.getDate()).padStart(2, '0');
-  return {
-    startIso: start.toISOString(),
-    endIso: end.toISOString(),
-    shiftDate: `${sy}-${sm}-${sd}`,
-  };
-}
+type DateFilter = SimpleDateFilter;
+const ORDERS_PAGE_SIZE = 50;
 
 export function OrdersScreen() {
   const { activeContext, activeBranch, hasPermission } = useAuth();
@@ -129,6 +76,8 @@ export function OrdersScreen() {
   const [selectedOrder, setSelectedOrder] = useState<OrderDetails | null>(null);
   const [refundSelectedIds, setRefundSelectedIds] = useState<Set<string>>(new Set());
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
@@ -136,6 +85,7 @@ export function OrdersScreen() {
       setPendingOrders([]);
       setExpenses([]);
       setRegister(null);
+      setHasMore(false);
       setLoading(false);
       return;
     }
@@ -156,12 +106,15 @@ export function OrdersScreen() {
           startIso: win.startIso,
           endIso: win.endIso,
           ascending: false,
+          limit: ORDERS_PAGE_SIZE,
+          offset: 0,
         }),
         repo.fetchRegisterSummary(activeBranch.id, regStart, regEnd, win.shiftDate),
         repo.fetchExpenses(activeBranch.id, win.shiftDate),
         offlineStore.listPendingOrders(activeContext.business.id),
       ]);
       setOrders(list);
+      setHasMore(list.length === ORDERS_PAGE_SIZE);
       setRegister(regSummary);
       setExpenses(expList);
       setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
@@ -171,6 +124,28 @@ export function OrdersScreen() {
       setLoading(false);
     }
   }, [activeBranch, activeContext, dateFilter, customDate, repo]);
+
+  const loadMoreOrders = useCallback(async () => {
+    if (!activeBranch || loadingMore || !hasMore) return;
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win) return;
+    setLoadingMore(true);
+    try {
+      const more = await repo.fetchRecentOrders(activeBranch.id, {
+        startIso: win.startIso,
+        endIso: win.endIso,
+        ascending: false,
+        limit: ORDERS_PAGE_SIZE,
+        offset: orders.length,
+      });
+      setOrders((prev) => [...prev, ...more]);
+      setHasMore(more.length === ORDERS_PAGE_SIZE);
+    } catch (e) {
+      setErrorMsg(normalizeError(e).userMessage);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [activeBranch, loadingMore, hasMore, dateFilter, customDate, repo, orders.length]);
 
   const sortedOrders = useMemo(
     () => (sortAsc ? [...orders].reverse() : orders),
@@ -534,6 +509,18 @@ export function OrdersScreen() {
             </Card>
           </Pressable>
         )}
+        ListFooterComponent={
+          hasMore ? (
+            <View style={{ paddingVertical: theme.spacing.md }}>
+              <Button
+                label="Load More Orders"
+                variant="secondary"
+                onPress={loadMoreOrders}
+                loading={loadingMore}
+              />
+            </View>
+          ) : undefined
+        }
       />
 
       {/* Order Details Modal */}

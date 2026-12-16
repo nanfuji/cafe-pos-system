@@ -89,6 +89,7 @@ export interface FetchOrdersOptions {
   endIso?: string;
   ascending?: boolean;
   limit?: number;
+  offset?: number;
 }
 
 export interface IOrderRepository {
@@ -154,9 +155,12 @@ export class SupabaseOrderRepository implements IOrderRepository {
     if (options.startIso) query = query.gte('created_at', options.startIso);
     if (options.endIso) query = query.lt('created_at', options.endIso);
 
+    const limit = options.limit ?? 50;
+    const offset = options.offset ?? 0;
+
     const { data, error } = await query
       .order('created_at', { ascending: options.ascending ?? false })
-      .limit(options.limit ?? 50);
+      .range(offset, offset + limit - 1);
 
     if (error) throw normalizeError(error);
 

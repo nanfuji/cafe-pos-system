@@ -16,11 +16,10 @@ import {
 import * as Crypto from 'expo-crypto';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
-import { parsePesoToCentavos } from '../../domain/money';
+import { Centavos } from '../../domain/money';
 import {
   AddonIngredient,
   Category,
-  OptionChoice,
   OrderReceipt,
   PaymentMethod,
   Product,
@@ -40,13 +39,8 @@ import {
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
-
-const PAYMENT_METHODS: Array<{ key: PaymentMethod; label: string }> = [
-  { key: 'cash', label: 'Cash' },
-  { key: 'gcash', label: 'GCash (Manual)' },
-  { key: 'maya', label: 'Maya (Manual)' },
-  { key: 'card_external', label: 'Card Terminal' },
-];
+import { PosCustomModal } from './PosCustomModal';
+import { PosPaymentModal } from './PosPaymentModal';
 
 export function PosScreen() {
   const { width } = useWindowDimensions();
@@ -90,21 +84,9 @@ export function PosScreen() {
 
   // Modals
   const [customizing, setCustomizing] = useState<Product | null>(null);
-  const [chosenIds, setChosenIds] = useState<Set<string>>(new Set());
-  const [selectedSub, setSelectedSub] = useState<SubstituteIngredient | 'regular' | null>(null);
-  const [selectedAddons, setSelectedAddons] = useState<AddonIngredient[]>([]);
-  const [iceLevel, setIceLevel] = useState<'Normal Ice' | 'Less Ice' | null>(null);
-  const [sweetLevel, setSweetLevel] = useState<'Normal Sweet' | 'Less Sweet' | null>(null);
-  const [itemQty, setItemQty] = useState(1);
-  const [itemNote, setItemNote] = useState('');
-  const [customError, setCustomError] = useState<string | null>(null);
-
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
-  const [tenderedInput, setTenderedInput] = useState('');
-  const [refInput, setRefInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<OrderReceipt | null>(null);
@@ -251,18 +233,6 @@ export function PosScreen() {
     setIdempotencyKey(null);
   };
 
-  const openCustomizeModal = (product: Product) => {
-    setChosenIds(new Set());
-    setSelectedSub(null);
-    setSelectedAddons([]);
-    setIceLevel(null);
-    setSweetLevel(null);
-    setItemQty(1);
-    setItemNote('');
-    setCustomError(null);
-    setCustomizing(product);
-  };
-
   const handleProductPress = (product: Product) => {
     if (!product.isAvailable) return;
     const hasCustomOptions =
@@ -275,56 +245,7 @@ export function PosScreen() {
       bumpCart();
       return;
     }
-    openCustomizeModal(product);
-  };
-
-  const toggleAddon = (addon: AddonIngredient) => {
-    setSelectedAddons((prev) =>
-      prev.some((a) => a.id === addon.id) ? prev.filter((a) => a.id !== addon.id) : [...prev, addon]
-    );
-  };
-
-  const toggleChoice = (groupId: string, choiceId: string, isMulti: boolean) => {
-    if (!customizing) return;
-    const next = new Set(chosenIds);
-    if (isMulti) {
-      if (next.has(choiceId)) next.delete(choiceId);
-      else next.add(choiceId);
-    } else {
-      const group = customizing.optionGroups.find((g) => g.id === groupId);
-      for (const c of group?.choices ?? []) next.delete(c.id);
-      next.add(choiceId);
-    }
-    setChosenIds(next);
-  };
-
-  const isIcedSelected = useMemo(() => {
-    if (!customizing) return false;
-    const serving = customizing.optionGroups.find((g) => g.name === 'Serving');
-    if (!serving) return false;
-    return serving.choices.some((c) => chosenIds.has(c.id) && c.name.toLowerCase() === 'iced');
-  }, [customizing, chosenIds]);
-
-  const confirmCustomItem = () => {
-    if (!customizing) return;
-    const selected: OptionChoice[] = [];
-    for (const g of customizing.optionGroups) {
-      for (const c of g.choices) {
-        if (chosenIds.has(c.id)) selected.push(c);
-      }
-    }
-    const noteParts: string[] = [];
-    if (isIcedSelected && iceLevel === 'Less Ice') noteParts.push('Less Ice');
-    if (sweetLevel === 'Less Sweet') noteParts.push('Less Sweet');
-    if (itemNote.trim()) noteParts.push(itemNote.trim());
-    try {
-      const subObj = selectedSub && selectedSub !== 'regular' ? selectedSub : undefined;
-      cart.addItem(customizing, selected, itemQty, noteParts.join(', '), subObj, selectedAddons);
-      bumpCart();
-      setCustomizing(null);
-    } catch (e) {
-      setCustomError(e instanceof Error ? e.message : 'Invalid selection');
-    }
+    setCustomizing(product);
   };
 
   const openItemDiscount = (item: CartItem) => {
@@ -356,42 +277,20 @@ export function PosScreen() {
   const openCheckout = () => {
     if (cart.itemCount() === 0) return;
     if (!idempotencyKey) setIdempotencyKey(Crypto.randomUUID());
-    setPayMethod('cash');
-    setTenderedInput((totals.total / 100).toFixed(2));
-    setRefInput('');
     setPayError(null);
     setCartOpen(false);
     setCheckoutOpen(true);
   };
 
-  const tenderedCentavos = useMemo(() => {
-    return parsePesoToCentavos(tenderedInput);
-  }, [tenderedInput]);
-
-  const computedChange = useMemo(() => {
-    if (payMethod !== 'cash') return 0;
-    if (tenderedCentavos === null) return null;
-    try {
-      return CashPayment.change(totals.total, tenderedCentavos);
-    } catch {
-      return null;
-    }
-  }, [payMethod, totals.total, tenderedCentavos]);
-
-  const submitOrder = async () => {
+  const submitOrder = async (payment: {
+    method: PaymentMethod;
+    tendered?: Centavos;
+    reference?: string;
+  }) => {
     if (!activeBranch || !idempotencyKey) return;
     setPayError(null);
-
-    if (payMethod === 'cash' && (tenderedCentavos === null || computedChange === null)) {
-      setPayError('Enter a valid cash amount at least equal to the order total.');
-      return;
-    }
-    if (payMethod !== 'cash' && !refInput.trim()) {
-      setPayError('Enter the payment reference number.');
-      return;
-    }
-
     setSubmitting(true);
+
     const orderInput: CreateOrderInput = {
       branchId: activeBranch.id,
       idempotencyKey,
@@ -405,9 +304,9 @@ export function PosScreen() {
         note: i.note,
       })),
       payment:
-        payMethod === 'cash'
-          ? { method: 'cash', tendered: tenderedCentavos ?? 0 }
-          : { method: payMethod, reference: refInput.trim() },
+        payment.method === 'cash'
+          ? { method: 'cash', tendered: payment.tendered ?? 0 }
+          : { method: payment.method, reference: payment.reference ?? '' },
       notes: orderNotes.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
@@ -423,11 +322,14 @@ export function PosScreen() {
       setReceipt(res);
     } catch (e) {
       const norm = normalizeError(e);
-      if (norm.code === 'NETWORK_ERROR' && canQueueOffline(payMethod) && activeContext) {
+      if (norm.code === 'NETWORK_ERROR' && canQueueOffline(payment.method) && activeContext) {
         try {
           await offlineStore.enqueueOrder(activeContext.business.id, orderInput, totals.total);
-          const changeDue = computedChange ?? 0;
-          const refLabel = refInput.trim();
+          const changeDue =
+            payment.method === 'cash'
+              ? CashPayment.change(totals.total, payment.tendered ?? totals.total)
+              : 0;
+          const refLabel = payment.reference ?? '';
           cart.clear();
           setOrderNotes('');
           setIdempotencyKey(null);
@@ -435,12 +337,16 @@ export function PosScreen() {
           setCheckoutOpen(false);
           await refreshPending();
           setOfflineBanner(
-            payMethod === 'cash'
+            payment.method === 'cash'
               ? `Saved locally (pending sync). Change due: ${formatCentavos(changeDue, currency)}`
               : `Saved locally (pending sync). Ref: ${refLabel}`
           );
-        } catch {
-          setPayError('Offline and unable to save locally. Please try again.');
+        } catch (storageErr) {
+          setPayError(
+            storageErr instanceof Error
+              ? storageErr.message
+              : 'Offline and unable to save locally. Please try again.'
+          );
         }
       } else {
         setPayError(norm.userMessage);
@@ -647,7 +553,7 @@ export function PosScreen() {
             renderItem={({ item }) => (
               <Pressable
                 onPress={() => handleProductPress(item)}
-                onLongPress={() => item.isAvailable && openCustomizeModal(item)}
+                onLongPress={() => item.isAvailable && setCustomizing(item)}
                 disabled={!item.isAvailable}
                 style={({ pressed }) => [
                   styles.productCard,
@@ -704,296 +610,34 @@ export function PosScreen() {
       </Modal>
 
       {/* Product customization modal */}
-      <Modal visible={Boolean(customizing)} animationType="slide" transparent onRequestClose={() => setCustomizing(null)}>
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'web' ? undefined : 'padding'}
-        >
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCustomizing(null)} />
-          <Card style={{ ...styles.modalCard, maxHeight: '92%' }}>
-            <Text style={styles.modalTitle}>{customizing?.name}</Text>
-            {customError ? <Banner message={customError} tone="danger" /> : null}
-            <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
-              {customizing?.optionGroups.map((grp) => (
-                <View key={grp.id} style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>
-                    {grp.name} {grp.isRequired ? '(Required)' : ''}
-                  </Text>
-                  <View style={styles.choiceWrap}>
-                    {grp.choices.map((c) => {
-                      const active = chosenIds.has(c.id);
-                      return (
-                        <Pressable
-                          key={c.id}
-                          onPress={() => toggleChoice(grp.id, c.id, grp.isMulti)}
-                          style={[styles.chip, active && styles.chipActive]}
-                        >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            {c.name}
-                            {c.priceDelta > 0 ? ` +${formatCentavos(c.priceDelta, currency)}` : ''}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ))}
-              {isIcedSelected ? (
-                <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Ice Level</Text>
-                  <View style={styles.choiceWrap}>
-                    {(['Normal Ice', 'Less Ice'] as const).map((lvl) => (
-                      <Pressable
-                        key={lvl}
-                        onPress={() => setIceLevel(lvl)}
-                        style={[styles.chip, iceLevel === lvl && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, iceLevel === lvl && styles.chipTextActive]}>
-                          {lvl}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-
-              {customizing?.allowSweetness ? (
-                <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Sweetness</Text>
-                  <View style={styles.choiceWrap}>
-                    {(['Normal Sweet', 'Less Sweet'] as const).map((lvl) => (
-                      <Pressable
-                        key={lvl}
-                        onPress={() => setSweetLevel(lvl)}
-                        style={[styles.chip, sweetLevel === lvl && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, sweetLevel === lvl && styles.chipTextActive]}>
-                          {lvl}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-
-              {customizing?.allowSubstitute && substitutes.length > 0 ? (
-                <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Milk / Substitute</Text>
-                  <View style={styles.choiceWrap}>
-                    <Pressable
-                      onPress={() => setSelectedSub('regular')}
-                      style={[styles.chip, selectedSub === 'regular' && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, selectedSub === 'regular' && styles.chipTextActive]}>
-                        Regular
-                      </Text>
-                    </Pressable>
-                    {substitutes.map((s) => {
-                      const active = selectedSub !== 'regular' && selectedSub?.id === s.id;
-                      return (
-                        <Pressable
-                          key={s.id}
-                          onPress={() => setSelectedSub(s)}
-                          style={[styles.chip, active && styles.chipActive]}
-                        >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            Sub {s.name} (+{formatCentavos(s.substitutePrice, currency)})
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-
-              {customizing?.allowAddons && addons.length > 0 ? (
-                <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Extras / Add-ons</Text>
-                  <View style={styles.choiceWrap}>
-                    {addons.map((a) => {
-                      const active = selectedAddons.some((sa) => sa.id === a.id);
-                      return (
-                        <Pressable
-                          key={a.id}
-                          onPress={() => toggleAddon(a)}
-                          style={[styles.chip, active && styles.chipActive]}
-                        >
-                          <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                            + Extra {a.name} (+{formatCentavos(a.addonPrice, currency)})
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-
-              <TextField
-                label="Item Note (optional)"
-                value={itemNote}
-                onChangeText={setItemNote}
-                placeholder=""
-              />
-              {extraCatalogItems.length > 0 ? (
-                <View style={{ marginBottom: theme.spacing.md }}>
-                  <Text style={styles.groupTitle}>Extras / Add-ons (Tap to add to order)</Text>
-                  <View style={styles.choiceWrap}>
-                    {extraCatalogItems.map((extra) => (
-                      <Pressable
-                        key={extra.id}
-                        onPress={() => {
-                          cart.addItem(extra, [], 1);
-                          bumpCart();
-                        }}
-                        style={styles.chip}
-                      >
-                        <Text style={styles.chipText}>
-                          + {extra.name} ({formatCentavos(extra.price, currency)})
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-              <View style={styles.qtyRow}>
-                <Text style={styles.groupTitle}>Quantity</Text>
-                <View style={styles.qtyControls}>
-                  <Pressable
-                    style={styles.qtyBtn}
-                    onPress={() => setItemQty((q) => Math.max(1, q - 1))}
-                  >
-                    <Text style={styles.qtyBtnText}>-</Text>
-                  </Pressable>
-                  <Text style={styles.qtyValue}>{itemQty}</Text>
-                  <Pressable style={styles.qtyBtn} onPress={() => setItemQty((q) => q + 1)}>
-                    <Text style={styles.qtyBtnText}>+</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </ScrollView>
-            <View style={styles.modalActions}>
-              <Button
-                label="Cancel"
-                variant="secondary"
-                onPress={() => setCustomizing(null)}
-                style={{ flex: 1 }}
-              />
-              <Button label="Add to Order" onPress={confirmCustomItem} style={{ flex: 1 }} />
-            </View>
-          </Card>
-        </KeyboardAvoidingView>
-      </Modal>
+      <PosCustomModal
+        product={customizing}
+        currency={currency}
+        substitutes={substitutes}
+        addons={addons}
+        extraCatalogItems={extraCatalogItems}
+        onClose={() => setCustomizing(null)}
+        onAddExtraProduct={(extra) => {
+          cart.addItem(extra, [], 1);
+          bumpCart();
+        }}
+        onConfirm={({ product, choices, quantity, note, substitute, addons: chosenAddons }) => {
+          cart.addItem(product, choices, quantity, note, substitute, chosenAddons);
+          bumpCart();
+          setCustomizing(null);
+        }}
+      />
 
       {/* Payment modal */}
-      <Modal
+      <PosPaymentModal
         visible={checkoutOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => {
-          if (!submitting) setCheckoutOpen(false);
-        }}
-      >
-        <KeyboardAvoidingView
-          style={styles.backdrop}
-          behavior={Platform.OS === 'web' ? undefined : 'padding'}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            disabled={submitting}
-            onPress={() => setCheckoutOpen(false)}
-          />
-          <Card style={styles.modalCard}>
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: '100%' }}>
-              <Text style={styles.modalTitle}>
-                Payment · {formatCentavos(totals.total, currency)}
-              </Text>
-              {payError ? <Banner message={payError} tone="danger" /> : null}
-
-              <View style={styles.choiceWrap}>
-                {PAYMENT_METHODS.map((m) => (
-                  <Pressable
-                    key={m.key}
-                    onPress={() => setPayMethod(m.key)}
-                    style={[styles.chip, payMethod === m.key && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, payMethod === m.key && styles.chipTextActive]}>
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              {payMethod === 'cash' ? (
-                <View style={{ marginTop: theme.spacing.md }}>
-                  <TextField
-                    label="Cash Tendered"
-                    value={tenderedInput}
-                    onChangeText={setTenderedInput}
-                    keyboardType="decimal-pad"
-                  />
-                  <View style={styles.choiceWrap}>
-                    {[totals.total, 10000, 50000, 100000].map((amt, idx) => (
-                      <Pressable
-                        key={idx}
-                        onPress={() => setTenderedInput((amt / 100).toFixed(2))}
-                        style={styles.chip}
-                      >
-                        <Text style={styles.chipText}>
-                          {idx === 0 ? 'Exact' : formatCentavos(amt, currency)}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  <Text style={styles.changeText}>
-                    Change:{' '}
-                    {tenderedCentavos === null
-                      ? 'Invalid amount'
-                      : computedChange === null
-                      ? 'Insufficient'
-                      : formatCentavos(computedChange, currency)}
-                  </Text>
-                </View>
-              ) : (
-                <View style={{ marginTop: theme.spacing.md }}>
-                  <Banner
-                    tone="warning"
-                    message="Confirm payment on your store device first. Recorded as manually verified."
-                  />
-                  <TextField
-                    label="Reference Number"
-                    value={refInput}
-                    onChangeText={setRefInput}
-                    maxLength={64}
-                    placeholder={
-                      payMethod === 'maya'
-                        ? 'e.g. Maya ref #123456'
-                        : payMethod === 'gcash'
-                        ? 'e.g. GCash ref #123456'
-                        : 'e.g. Card ref #123456'
-                    }
-                  />
-                </View>
-              )}
-
-              <View style={styles.modalActions}>
-                <Button
-                  label="Cancel"
-                  variant="secondary"
-                  onPress={() => setCheckoutOpen(false)}
-                  disabled={submitting}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  label="Complete Order"
-                  onPress={submitOrder}
-                  loading={submitting}
-                  style={{ flex: 1 }}
-                />
-              </View>
-            </ScrollView>
-          </Card>
-        </KeyboardAvoidingView>
-      </Modal>
+        totalCentavos={totals.total}
+        currency={currency}
+        submitting={submitting}
+        externalError={payError}
+        onClose={() => setCheckoutOpen(false)}
+        onSubmit={submitOrder}
+      />
 
       {/* Per-Item Discount (%) Modal */}
       <Modal visible={Boolean(discountItem)} animationType="fade" transparent onRequestClose={() => setDiscountItem(null)}>

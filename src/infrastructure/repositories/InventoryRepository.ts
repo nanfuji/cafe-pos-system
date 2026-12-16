@@ -12,6 +12,7 @@ export interface IngredientStock {
   substituteQty: number | null;
   addonPrice: number | null;
   addonQty: number | null;
+  isBaseMilk: boolean;
   quantity: number;
 }
 
@@ -31,7 +32,7 @@ export class SupabaseInventoryRepository {
   async fetchIngredientsList(businessId: string): Promise<IngredientStock[]> {
     const { data, error } = await this.db
       .from('ingredients')
-      .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty')
+      .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty, is_base_milk')
       .eq('business_id', businessId)
       .is('archived_at', null)
       .order('name');
@@ -46,6 +47,7 @@ export class SupabaseInventoryRepository {
         i.substitute_qty === null || i.substitute_qty === undefined ? null : Number(i.substitute_qty),
       addonPrice: i.addon_price === null || i.addon_price === undefined ? null : Number(i.addon_price),
       addonQty: i.addon_qty === null || i.addon_qty === undefined ? null : Number(i.addon_qty),
+      isBaseMilk: Boolean(i.is_base_milk),
       quantity: 0,
     }));
   }
@@ -54,7 +56,7 @@ export class SupabaseInventoryRepository {
     const [ingRes, stkRes] = await Promise.all([
       this.db
         .from('ingredients')
-        .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty')
+        .select('id, name, unit, low_stock_threshold, substitute_price, substitute_qty, addon_price, addon_qty, is_base_milk')
         .eq('business_id', businessId)
         .is('archived_at', null)
         .order('name'),
@@ -82,6 +84,7 @@ export class SupabaseInventoryRepository {
         i.substitute_qty === null || i.substitute_qty === undefined ? null : Number(i.substitute_qty),
       addonPrice: i.addon_price === null || i.addon_price === undefined ? null : Number(i.addon_price),
       addonQty: i.addon_qty === null || i.addon_qty === undefined ? null : Number(i.addon_qty),
+      isBaseMilk: Boolean(i.is_base_milk),
       quantity: qtyMap.get(String(i.id)) ?? 0,
     }));
   }
@@ -96,6 +99,7 @@ export class SupabaseInventoryRepository {
       substituteQty?: number | null;
       addonPrice?: number | null;
       addonQty?: number | null;
+      isBaseMilk?: boolean;
     }
   ): Promise<void> {
     const { error } = await this.db.from('ingredients').insert({
@@ -107,6 +111,7 @@ export class SupabaseInventoryRepository {
       substitute_qty: input.substituteQty ?? null,
       addon_price: input.addonPrice ?? null,
       addon_qty: input.addonQty ?? null,
+      is_base_milk: input.isBaseMilk ?? false,
     });
     if (error) throw normalizeError(error);
   }
@@ -122,6 +127,7 @@ export class SupabaseInventoryRepository {
       substituteQty: number | null;
       addonPrice: number | null;
       addonQty: number | null;
+      isBaseMilk: boolean;
     }
   ): Promise<void> {
     const { error } = await this.db
@@ -134,6 +140,7 @@ export class SupabaseInventoryRepository {
         substitute_qty: input.substituteQty,
         addon_price: input.addonPrice,
         addon_qty: input.addonQty,
+        is_base_milk: input.isBaseMilk,
       })
       .eq('id', ingredientId)
       .eq('business_id', businessId);
@@ -182,7 +189,7 @@ export class SupabaseInventoryRepository {
 
   async fetchMovements(
     branchId: string,
-    options: { startIso?: string; endIso?: string; ascending?: boolean; limit?: number } = {}
+    options: { startIso?: string; endIso?: string; ascending?: boolean; limit?: number; offset?: number } = {}
   ): Promise<InventoryMovementItem[]> {
     let query = this.db
       .from('inventory_movements')
@@ -192,9 +199,12 @@ export class SupabaseInventoryRepository {
     if (options.startIso) query = query.gte('created_at', options.startIso);
     if (options.endIso) query = query.lt('created_at', options.endIso);
 
+    const limit = options.limit ?? 50;
+    const offset = options.offset ?? 0;
+
     const { data, error } = await query
       .order('created_at', { ascending: options.ascending ?? false })
-      .limit(options.limit ?? 50);
+      .range(offset, offset + limit - 1);
 
     if (error) throw normalizeError(error);
 
