@@ -126,7 +126,11 @@ export default function App() {
   const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
-    if (Platform.OS === 'web' || __DEV__ || !Updates.isEnabled) return;
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.title = 'Astro';
+      return;
+    }
+    if (__DEV__ || !Updates.isEnabled) return;
     (async () => {
       try {
         const res = await Updates.checkForUpdateAsync();
@@ -151,7 +155,7 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <AuthProvider>
-        <NavigationContainer>
+        <NavigationContainer documentTitle={{ formatter: () => 'Astro' }}>
           <RootNavigator />
         </NavigationContainer>
       </AuthProvider>
