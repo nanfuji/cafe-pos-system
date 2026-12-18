@@ -89,6 +89,7 @@ export function OrdersScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const [lastReceiptNo, setLastReceiptNo] = useState(0);
+  const [productNameMap, setProductNameMap] = useState<Record<string, string>>({});
 
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
@@ -115,12 +116,20 @@ export function OrdersScreen() {
 
     // Always read local offline orders & actions first so they still display even when offline
     try {
-      const [pending, actions] = await Promise.all([
+      const [pending, actions, cat] = await Promise.all([
         offlineStore.listPendingOrders(activeContext.business.id),
         offlineStore.listPendingActions(activeContext.business.id),
+        offlineStore.loadCatalog(activeContext.business.id).catch(() => null),
       ]);
       setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
       setPendingActions(actions.filter((a) => a.branchId === activeBranch.id));
+      if (cat?.snapshot.products) {
+        const map: Record<string, string> = {};
+        for (const prod of cat.snapshot.products) {
+          map[prod.id] = prod.name;
+        }
+        setProductNameMap(map);
+      }
     } catch {
       setPendingOrders([]);
       setPendingActions([]);
@@ -894,6 +903,9 @@ export function OrdersScreen() {
             const pay = p.payload.payment;
             const ref = pay.method !== 'cash' ? pay.reference : null;
             const isFailed = p.status === 'failed';
+            const itemsSummary = p.payload.items
+              .map((it) => `${it.quantity}× ${productNameMap[it.productId] ?? 'Menu Item'}`)
+              .join(', ');
             return (
               <Pressable onPress={() => void openPendingOrderDetail(p)}>
                 <Card style={styles.offlineCard}>
@@ -920,6 +932,11 @@ export function OrdersScreen() {
                     </View>
                     <Text style={styles.total}>{formatCentavos(p.totalCentavos, currency)}</Text>
                   </View>
+                  {itemsSummary ? (
+                    <Text style={styles.itemsSummary} numberOfLines={2}>
+                      {itemsSummary}
+                    </Text>
+                  ) : null}
                   <View style={[styles.row, { marginTop: 6 }]}>
                     <Text style={styles.meta}>
                       {pay.method.toUpperCase()}
@@ -950,6 +967,8 @@ export function OrdersScreen() {
           }
 
           const o = item.order;
+          const itemsSummary =
+            o.details?.items?.map((it) => `${it.quantity}× ${it.productName}`).join(', ') ?? '';
           return (
             <Pressable onPress={() => void openOrderDetail(o)}>
               <Card style={o.isOffline ? styles.offlineCard : undefined}>
@@ -964,6 +983,11 @@ export function OrdersScreen() {
                   </View>
                   <Text style={styles.total}>{formatCentavos(o.total, currency)}</Text>
                 </View>
+                {itemsSummary ? (
+                  <Text style={styles.itemsSummary} numberOfLines={2}>
+                    {itemsSummary}
+                  </Text>
+                ) : null}
                 <View style={[styles.row, { marginTop: 6 }]}>
                   <Text style={styles.meta}>
                     {o.paymentMethod.toUpperCase()}
@@ -1302,6 +1326,12 @@ const styles = StyleSheet.create({
     borderColor: '#F59E0B',
     borderLeftWidth: 4,
     borderLeftColor: '#D97706',
+  },
+  itemsSummary: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: theme.colors.textPrimary,
+    marginTop: 4,
   },
   offlineBadge: {
     backgroundColor: '#FEF3C7',
