@@ -35,9 +35,14 @@ import {
   SimpleDateFilter,
 } from '../../core/utils/dateUtils';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
+import { CatalogSnapshot } from '../../infrastructure/repositories/CatalogRepository';
 import { SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
-import { OfflineActionItem, offlineStore } from '../../infrastructure/storage/OfflineStore';
-import { invalidateCatalogCache, syncPendingActions } from '../../infrastructure/storage/outboxSync';
+import { OfflineActionItem, offlineStore, OutboxOrder } from '../../infrastructure/storage/OfflineStore';
+import {
+  invalidateCatalogCache,
+  syncPendingActions,
+  syncPendingOutbox,
+} from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -100,6 +105,8 @@ export function InventoryScreen() {
   const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const [pendingStockActions, setPendingStockActions] = useState<OfflineActionItem[]>([]);
+  const [pendingOrderDeltas, setPendingOrderDeltas] = useState<Map<string, number>>(new Map());
+  const [pendingOrderCount, setPendingOrderCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
 
   const load = useCallback(async () => {
@@ -107,6 +114,8 @@ export function InventoryScreen() {
       setItems([]);
       setMovements([]);
       setPendingStockActions([]);
+      setPendingOrderDeltas(new Map());
+      setPendingOrderCount(0);
       setHasMoreMovements(false);
       setOfflineMode(false);
       setLoading(false);
@@ -123,17 +132,74 @@ export function InventoryScreen() {
     setErrorMsg(null);
     setOfflineMode(false);
 
-    const pendingActions = await offlineStore
-      .listPendingActions(activeContext.business.id)
-      .catch(() => []);
+    const [pendingActions, allPendingOrders, cachedCatalog] = await Promise.all([
+      offlineStore.listPendingActions(activeContext.business.id).catch(() => []),
+      offlineStore.listPendingOrders(activeContext.business.id).catch(() => [] as OutboxOrder[]),
+      offlineStore.loadCatalog(activeContext.business.id).catch(() => null),
+    ]);
     const pendingAdjusts = pendingActions.filter(
       (a) => a.kind === 'stock_adjust' && a.branchId === activeBranch.id
     );
+    const branchPendingOrders = allPendingOrders.filter((o) => o.branchId === activeBranch.id);
     setPendingStockActions(pendingAdjusts);
+    setPendingOrderCount(branchPendingOrders.length);
+
+    const computeOrderIngredientDeductions = (
+      order: OutboxOrder,
+      snap: CatalogSnapshot | null
+    ): Map<string, number> => {
+      const map = new Map<string, number>();
+      if (!snap) return map;
+      const baseMilkIds = new Set(snap.baseMilkIngredientIds ?? []);
+      const add = (ingId: string, qty: number) => {
+        if (!ingId || !Number.isFinite(qty) || qty <= 0) return;
+        map.set(ingId, (map.get(ingId) ?? 0) + qty);
+      };
+      for (const line of order.payload.items) {
+        const lineQty = Number(line.quantity ?? 1);
+        const recipe = snap.recipes?.[line.productId] ?? [];
+        const subIngId = line.substituteIngredientId ? String(line.substituteIngredientId) : null;
+
+        let baseMilkSum = 0;
+        for (const r of recipe) {
+          if (baseMilkIds.has(r.ingredientId)) {
+            baseMilkSum += r.quantity;
+            if (subIngId) continue;
+          }
+          add(r.ingredientId, r.quantity * lineQty);
+        }
+
+        if (subIngId) {
+          const subIng = snap.substitutes.find((s) => s.id === subIngId);
+          const subQty = subIng?.subDeductQty ?? (baseMilkSum > 0 ? baseMilkSum : 180);
+          add(subIngId, subQty * lineQty);
+        }
+
+        for (const addonId of line.addonIngredientIds ?? []) {
+          const addon = snap.addons?.find((a) => a.id === addonId);
+          const addonQty = addon?.addonQty ?? 1;
+          add(addonId, addonQty * lineQty);
+        }
+      }
+      return map;
+    };
+
+    const snap = cachedCatalog?.snapshot ?? null;
+    const orderDeltaMap = new Map<string, number>();
+    const perOrderDeductions = branchPendingOrders.map((o) => ({
+      order: o,
+      deductions: computeOrderIngredientDeductions(o, snap),
+    }));
+    for (const entry of perOrderDeductions) {
+      for (const [ingId, qty] of entry.deductions.entries()) {
+        orderDeltaMap.set(ingId, (orderDeltaMap.get(ingId) ?? 0) - qty);
+      }
+    }
+    setPendingOrderDeltas(orderDeltaMap);
 
     const applyLocalAdjustsToStock = (list: IngredientStock[]): IngredientStock[] => {
-      if (pendingAdjusts.length === 0) return list;
-      const deltaMap = new Map<string, number>();
+      if (pendingAdjusts.length === 0 && orderDeltaMap.size === 0) return list;
+      const deltaMap = new Map<string, number>(orderDeltaMap);
       for (const act of pendingAdjusts) {
         const p = act.payload as Record<string, unknown>;
         const ingId = String(p.ingredientId ?? '');
@@ -145,16 +211,19 @@ export function InventoryScreen() {
       }));
     };
 
-    const buildLocalMovements = (): InventoryMovementItem[] => {
+    const buildLocalMovements = (stockList: IngredientStock[]): InventoryMovementItem[] => {
       const startMs = win.startIso ? new Date(win.startIso).getTime() : null;
       const endMs = win.endIso ? new Date(win.endIso).getTime() : null;
-      return pendingAdjusts
-        .filter((a) => {
-          const ts = new Date(a.createdAt).getTime();
-          if (startMs !== null && ts < startMs) return false;
-          if (endMs !== null && ts >= endMs) return false;
-          return true;
-        })
+      const stockById = new Map(stockList.map((s) => [s.id, s]));
+      const inWindow = (iso: string) => {
+        const ts = new Date(iso).getTime();
+        if (startMs !== null && ts < startMs) return false;
+        if (endMs !== null && ts >= endMs) return false;
+        return true;
+      };
+
+      const adjustMovs: InventoryMovementItem[] = pendingAdjusts
+        .filter((a) => inWindow(a.createdAt))
         .map((a, idx) => {
           const p = a.payload as Record<string, unknown>;
           return {
@@ -174,8 +243,35 @@ export function InventoryScreen() {
               .join(' · '),
             createdAt: a.createdAt,
           };
-        })
-        .reverse();
+        });
+
+      const orderMovs: InventoryMovementItem[] = [];
+      let orderMovIdx = pendingAdjusts.length + 1;
+      for (const { order, deductions } of perOrderDeductions) {
+        const createdAt = order.payload.createdAt ?? order.createdAt;
+        if (!inWindow(createdAt)) continue;
+        for (const [ingId, qty] of deductions.entries()) {
+          const ing = stockById.get(ingId);
+          orderMovs.push({
+            id: -(orderMovIdx++),
+            ingredientName: ing?.name ?? 'Ingredient',
+            unit: ing?.unit ?? '',
+            delta: -qty,
+            reason: order.status === 'failed' ? 'offline_failed' : 'offline_pending',
+            note: [
+              'SALE (Offline Order)',
+              order.status === 'failed' && order.lastError ? `Sync error: ${order.lastError}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            createdAt,
+          });
+        }
+      }
+
+      return [...adjustMovs, ...orderMovs].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
     };
 
     const stockCacheKey = `inventory_stock_${activeContext.business.id}_${activeBranch.id}`;
@@ -195,7 +291,7 @@ export function InventoryScreen() {
       void offlineStore.saveCache(stockCacheKey, stockList);
       void offlineStore.saveCache(movCacheKey, movList);
       setItems(applyLocalAdjustsToStock(stockList));
-      setMovements([...buildLocalMovements(), ...movList]);
+      setMovements([...buildLocalMovements(stockList), ...movList]);
       setHasMoreMovements(movList.length === MOVEMENTS_PAGE_SIZE);
     } catch (e) {
       const norm = normalizeError(e);
@@ -205,8 +301,9 @@ export function InventoryScreen() {
           offlineStore.loadCache<IngredientStock[]>(stockCacheKey).catch(() => null),
           offlineStore.loadCache<InventoryMovementItem[]>(movCacheKey).catch(() => null),
         ]);
-        if (cachedStock) setItems(applyLocalAdjustsToStock(cachedStock.data));
-        setMovements([...buildLocalMovements(), ...(cachedMovs?.data ?? [])]);
+        const stockData = cachedStock?.data ?? [];
+        if (cachedStock) setItems(applyLocalAdjustsToStock(stockData));
+        setMovements([...buildLocalMovements(stockData), ...(cachedMovs?.data ?? [])]);
         setHasMoreMovements(false);
       } else {
         setErrorMsg(norm.userMessage);
@@ -221,15 +318,24 @@ export function InventoryScreen() {
     setSyncing(true);
     setErrorMsg(null);
     try {
-      const res = await syncPendingActions({
-        businessId: activeContext.business.id,
-        includeFailed: true,
-        orderRepo,
-        invRepo: repo,
-        mgmtRepo,
-      });
-      if (res.failed > 0) {
-        setErrorMsg(`${res.failed} offline stock adjustment(s) failed to sync.`);
+      const [orderRes, actionRes] = await Promise.all([
+        syncPendingOutbox({
+          businessId: activeContext.business.id,
+          branchId: activeBranch?.id,
+          includeFailed: true,
+          orderRepo,
+        }),
+        syncPendingActions({
+          businessId: activeContext.business.id,
+          includeFailed: true,
+          orderRepo,
+          invRepo: repo,
+          mgmtRepo,
+        }),
+      ]);
+      const failed = orderRes.failed + actionRes.failed;
+      if (failed > 0) {
+        setErrorMsg(`${failed} offline item(s) failed to sync.`);
       }
       await load();
     } finally {
@@ -238,14 +344,14 @@ export function InventoryScreen() {
   };
 
   const pendingByIngredient = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, number>(pendingOrderDeltas);
     for (const a of pendingStockActions) {
       const p = a.payload as Record<string, unknown>;
       const id = String(p.ingredientId ?? '');
       map.set(id, (map.get(id) ?? 0) + Number(p.delta ?? 0));
     }
     return map;
-  }, [pendingStockActions]);
+  }, [pendingStockActions, pendingOrderDeltas]);
 
   const loadMoreMovements = useCallback(async () => {
     if (!activeBranch || loadingMoreMovements || !hasMoreMovements) return;
@@ -591,14 +697,16 @@ export function InventoryScreen() {
         />
       ) : null}
 
-      {pendingStockActions.length > 0 ? (
+      {pendingStockActions.length + pendingOrderCount > 0 ? (
         <Card style={{ marginBottom: theme.spacing.md, backgroundColor: theme.colors.warningSoft }}>
           <View style={styles.row}>
-            <Text style={styles.itemName}>Pending Sync ({pendingStockActions.length})</Text>
+            <Text style={styles.itemName}>
+              Pending Sync ({pendingStockActions.length + pendingOrderCount})
+            </Text>
             <Button label="Sync Now" onPress={syncPendingStock} loading={syncing} />
           </View>
           <Text style={styles.meta}>
-            Stock adjustments saved locally while offline. Not yet confirmed on server.
+            Offline orders and stock adjustments saved locally. Not yet confirmed on server.
           </Text>
         </Card>
       ) : null}

@@ -58,6 +58,7 @@ export interface SubstituteIngredient {
   id: string;
   name: string;
   substitutePrice: Centavos;
+  subDeductQty?: number | null;
 }
 
 export interface AddonIngredient {

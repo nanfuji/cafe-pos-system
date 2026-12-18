@@ -8,6 +8,8 @@ export interface CatalogSnapshot {
   products: Product[];
   substitutes: SubstituteIngredient[];
   addons?: AddonIngredient[];
+  recipes?: Record<string, RecipeLine[]>;
+  baseMilkIngredientIds?: string[];
 }
 
 export interface ProductAdminDetails {
@@ -44,7 +46,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
   constructor(private readonly db: SupabaseClient) {}
 
   async fetchCatalog(businessId: string): Promise<CatalogSnapshot> {
-    const [catRes, prodRes, grpRes, chcRes, ingModRes] = await Promise.all([
+    const [catRes, prodRes, grpRes, chcRes, ingModRes, recRes] = await Promise.all([
       this.db
         .from('categories')
         .select('id, name, sort_order')
@@ -71,11 +73,15 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .order('sort_order'),
       this.db
         .from('ingredients')
-        .select('id, name, unit, substitute_price, addon_price, addon_qty')
+        .select('id, name, unit, substitute_price, sub_deduct_qty, is_base_milk, addon_price, addon_qty')
         .eq('business_id', businessId)
         .is('archived_at', null)
-        .or('substitute_price.not.is.null,addon_price.not.is.null')
+        .or('substitute_price.not.is.null,addon_price.not.is.null,is_base_milk.eq.true')
         .order('name'),
+      this.db
+        .from('recipe_items')
+        .select('product_id, ingredient_id, quantity')
+        .eq('business_id', businessId),
     ]);
 
     if (catRes.error) throw normalizeError(catRes.error);
@@ -140,12 +146,20 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
 
     const substitutes: SubstituteIngredient[] = [];
     const addons: AddonIngredient[] = [];
+    const baseMilkIngredientIds: string[] = [];
     for (const row of ingModRes.data ?? []) {
+      if (row.is_base_milk) {
+        baseMilkIngredientIds.push(String(row.id));
+      }
       if (row.substitute_price !== null && row.substitute_price !== undefined) {
         substitutes.push({
           id: String(row.id),
           name: String(row.name),
           substitutePrice: Number(row.substitute_price),
+          subDeductQty:
+            row.sub_deduct_qty === null || row.sub_deduct_qty === undefined
+              ? null
+              : Number(row.sub_deduct_qty),
         });
       }
       if (row.addon_price !== null && row.addon_price !== undefined) {
@@ -159,7 +173,20 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
       }
     }
 
-    return { categories, products, substitutes, addons };
+    const recipes: Record<string, RecipeLine[]> = {};
+    if (!recRes.error && recRes.data) {
+      for (const r of recRes.data) {
+        const pid = String(r.product_id);
+        const list = recipes[pid] ?? [];
+        list.push({
+          ingredientId: String(r.ingredient_id),
+          quantity: Number(r.quantity),
+        });
+        recipes[pid] = list;
+      }
+    }
+
+    return { categories, products, substitutes, addons, recipes, baseMilkIngredientIds };
   }
 
   async fetchProductAdminDetails(businessId: string, productId: string): Promise<ProductAdminDetails> {

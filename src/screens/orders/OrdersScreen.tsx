@@ -88,6 +88,7 @@ export function OrdersScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [lastReceiptNo, setLastReceiptNo] = useState(0);
 
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
@@ -126,6 +127,11 @@ export function OrdersScreen() {
     }
 
     const cacheKey = `orders_view_${activeBranch.id}_${dateFilter}_${customDate}`;
+    const receiptCacheKey = `last_receipt_no_${activeBranch.id}`;
+    const cachedReceipt = await offlineStore.loadCache<number>(receiptCacheKey).catch(() => null);
+    if (cachedReceipt) {
+      setLastReceiptNo((prev) => Math.max(prev, cachedReceipt.data));
+    }
 
     try {
       const [list, regSummary, expList] = await Promise.all([
@@ -143,6 +149,10 @@ export function OrdersScreen() {
       setHasMore(list.length === ORDERS_PAGE_SIZE);
       setRegister(regSummary);
       setExpenses(expList);
+      const maxFromList = list.reduce((m, o) => Math.max(m, o.receiptNo), 0);
+      const nextMax = Math.max(cachedReceipt?.data ?? 0, maxFromList);
+      setLastReceiptNo(nextMax);
+      void offlineStore.saveCache(receiptCacheKey, nextMax);
       void offlineStore.saveCache(cacheKey, {
         orders: list,
         register: regSummary,
@@ -285,6 +295,23 @@ export function OrdersScreen() {
         base.expectedCashInRegister + offlineCash - offlineExp + pettyDelta,
     };
   }, [register, matchingPendingOrders, matchingPendingExpenses, pendingActions, dateFilter, customDate]);
+
+  const pendingReceiptMap = useMemo(() => {
+    const base = Math.max(
+      lastReceiptNo,
+      orders.reduce((m, o) => Math.max(m, o.receiptNo), 0)
+    );
+    const sorted = [...pendingOrders].sort(
+      (a, b) =>
+        new Date(a.payload.createdAt ?? a.createdAt).getTime() -
+        new Date(b.payload.createdAt ?? b.createdAt).getTime()
+    );
+    const map = new Map<string, number>();
+    sorted.forEach((p, idx) => {
+      map.set(p.idempotencyKey, base + idx + 1);
+    });
+    return map;
+  }, [pendingOrders, orders, lastReceiptNo]);
 
   type OrderListItem =
     | { kind: 'synced'; key: string; createdAt: string; order: OrderSummary }
@@ -580,7 +607,7 @@ export function OrdersScreen() {
 
       setSelectedOrder({
         id: `pending-${p.idempotencyKey}`,
-        receiptNo: 0,
+        receiptNo: pendingReceiptMap.get(p.idempotencyKey) ?? 0,
         status: p.status === 'failed' ? 'sync_failed' : 'pending_sync',
         subtotal: subtotal > 0 ? subtotal : p.totalCentavos,
         discount: totalDiscount,
@@ -872,7 +899,9 @@ export function OrdersScreen() {
                 <Card style={styles.offlineCard}>
                   <View style={styles.row}>
                     <View style={styles.receiptRow}>
-                      <Text style={styles.receipt}>Offline Order</Text>
+                      <Text style={styles.receipt}>
+                        Receipt #{pendingReceiptMap.get(p.idempotencyKey) ?? 0}
+                      </Text>
                       <View
                         style={[
                           styles.offlineBadge,
