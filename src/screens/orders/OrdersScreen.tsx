@@ -603,14 +603,36 @@ export function OrdersScreen() {
     }
   };
 
-  const openOrderDetail = async (orderId: string) => {
+  const openOrderDetail = async (order: OrderSummary) => {
+    if (offlineMode && order.details) {
+      setSelectedOrder(order.details);
+      setRefundSelectedIds(new Set());
+      return;
+    }
     setLoadingDetail(true);
     try {
-      const details = await repo.fetchOrderDetails(orderId);
+      const details = await repo.fetchOrderDetails(order.id);
+      void offlineStore.saveCache(`order_detail_${order.id}`, details);
       setSelectedOrder(details);
       setRefundSelectedIds(new Set());
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        if (order.details) {
+          setSelectedOrder(order.details);
+          setRefundSelectedIds(new Set());
+          return;
+        }
+        const cached = await offlineStore
+          .loadCache<OrderDetails>(`order_detail_${order.id}`)
+          .catch(() => null);
+        if (cached) {
+          setSelectedOrder(cached.data);
+          setRefundSelectedIds(new Set());
+          return;
+        }
+      }
+      setErrorMsg(norm.userMessage);
     } finally {
       setLoadingDetail(false);
     }
@@ -900,7 +922,7 @@ export function OrdersScreen() {
 
           const o = item.order;
           return (
-            <Pressable onPress={() => void openOrderDetail(o.id)}>
+            <Pressable onPress={() => void openOrderDetail(o)}>
               <Card style={o.isOffline ? styles.offlineCard : undefined}>
                 <View style={styles.row}>
                   <View style={styles.receiptRow}>
@@ -1056,7 +1078,7 @@ export function OrdersScreen() {
                       onPress={() => setSelectedOrder(null)}
                       style={{ flex: 1 }}
                     />
-                    {canManageOrders && selectedOrder.status === 'completed' ? (
+                    {!offlineMode && canManageOrders && selectedOrder.status === 'completed' ? (
                       <Button
                         label={
                           refundSelectedIds.size > 0

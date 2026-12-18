@@ -37,6 +37,7 @@ export interface OrderSummary {
   verification: string;
   paymentReference: string | null;
   isOffline?: boolean;
+  details?: OrderDetails;
 }
 
 export interface OrderDetailItem {
@@ -150,56 +151,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
     };
   }
 
-  async fetchRecentOrders(branchId: string, options: FetchOrdersOptions = {}): Promise<OrderSummary[]> {
-    let query = this.db
-      .from('orders')
-      .select('id, receipt_no, status, total, created_at, is_offline, payments ( method, verification, reference )')
-      .eq('branch_id', branchId);
-
-    if (options.startIso) query = query.gte('created_at', options.startIso);
-    if (options.endIso) query = query.lt('created_at', options.endIso);
-
-    const limit = options.limit ?? 50;
-    const offset = options.offset ?? 0;
-
-    const { data, error } = await query
-      .order('created_at', { ascending: options.ascending ?? false })
-      .range(offset, offset + limit - 1);
-
-    if (error) throw normalizeError(error);
-
-    return (data ?? []).map((o) => {
-      const payments =
-        (o.payments as Array<{ method: string; verification: string; reference: string | null }>) ??
-        [];
-      const firstPay = payments[0];
-      return {
-        id: String(o.id),
-        receiptNo: Number(o.receipt_no),
-        status: String(o.status),
-        total: Number(o.total),
-        createdAt: String(o.created_at),
-        paymentMethod: firstPay?.method ?? 'unknown',
-        verification: firstPay?.verification ?? 'unknown',
-        paymentReference: firstPay?.reference ?? null,
-        isOffline: Boolean(o.is_offline),
-      };
-    });
-  }
-
-  async fetchOrderDetails(orderId: string): Promise<OrderDetails> {
-    const { data, error } = await this.db
-      .from('orders')
-      .select(`
-        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at, is_offline,
-        order_items ( id, product_name, unit_price, quantity, options, note, line_total, is_refunded ),
-        payments ( method, verification, reference, tendered, change_given )
-      `)
-      .eq('id', orderId)
-      .single();
-
-    if (error) throw normalizeError(error);
-
+  private mapOrderDetails(data: Record<string, unknown>): OrderDetails {
     const payments =
       (data.payments as Array<{
         method: string;
@@ -209,7 +161,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         change_given: number;
       }>) ?? [];
     const p = payments[0];
-      const rawItems =
+    const rawItems =
       (data.order_items as Array<{
         id: string;
         product_name: string;
@@ -249,6 +201,60 @@ export class SupabaseOrderRepository implements IOrderRepository {
         isRefunded: Boolean(it.is_refunded),
       })),
     };
+  }
+
+  async fetchRecentOrders(branchId: string, options: FetchOrdersOptions = {}): Promise<OrderSummary[]> {
+    let query = this.db
+      .from('orders')
+      .select(`
+        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at, is_offline,
+        order_items ( id, product_name, unit_price, quantity, options, note, line_total, is_refunded ),
+        payments ( method, verification, reference, tendered, change_given )
+      `)
+      .eq('branch_id', branchId);
+
+    if (options.startIso) query = query.gte('created_at', options.startIso);
+    if (options.endIso) query = query.lt('created_at', options.endIso);
+
+    const limit = options.limit ?? 50;
+    const offset = options.offset ?? 0;
+
+    const { data, error } = await query
+      .order('created_at', { ascending: options.ascending ?? false })
+      .range(offset, offset + limit - 1);
+
+    if (error) throw normalizeError(error);
+
+    return (data ?? []).map((o) => {
+      const details = this.mapOrderDetails(o as unknown as Record<string, unknown>);
+      return {
+        id: details.id,
+        receiptNo: details.receiptNo,
+        status: details.status,
+        total: details.total,
+        createdAt: details.createdAt,
+        paymentMethod: details.paymentMethod,
+        verification: details.verification,
+        paymentReference: details.paymentReference,
+        isOffline: details.isOffline,
+        details,
+      };
+    });
+  }
+
+  async fetchOrderDetails(orderId: string): Promise<OrderDetails> {
+    const { data, error } = await this.db
+      .from('orders')
+      .select(`
+        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at, is_offline,
+        order_items ( id, product_name, unit_price, quantity, options, note, line_total, is_refunded ),
+        payments ( method, verification, reference, tendered, change_given )
+      `)
+      .eq('id', orderId)
+      .single();
+
+    if (error) throw normalizeError(error);
+    return this.mapOrderDetails(data as unknown as Record<string, unknown>);
   }
 
   async fetchRegisterSummary(
