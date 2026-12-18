@@ -73,7 +73,7 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
         .order('sort_order'),
       this.db
         .from('ingredients')
-        .select('id, name, unit, substitute_price, sub_deduct_qty, is_base_milk, addon_price, addon_qty')
+        .select('id, name, unit, substitute_price, substitute_qty, is_base_milk, addon_price, addon_qty')
         .eq('business_id', businessId)
         .is('archived_at', null)
         .or('substitute_price.not.is.null,addon_price.not.is.null,is_base_milk.eq.true')
@@ -157,9 +157,9 @@ export class SupabaseCatalogRepository implements ICatalogRepository {
           name: String(row.name),
           substitutePrice: Number(row.substitute_price),
           subDeductQty:
-            row.sub_deduct_qty === null || row.sub_deduct_qty === undefined
+            row.substitute_qty === null || row.substitute_qty === undefined
               ? null
-              : Number(row.sub_deduct_qty),
+              : Number(row.substitute_qty),
         });
       }
       if (row.addon_price !== null && row.addon_price !== undefined) {
