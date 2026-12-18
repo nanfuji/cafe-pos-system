@@ -238,17 +238,19 @@ export class SupabaseManagementRepository {
     if (error) throw normalizeError(error);
   }
 
-  async clockInShift(businessId: string, branchId: string): Promise<void> {
+  async clockInShift(businessId: string, branchId: string, atIso?: string): Promise<void> {
     const { error } = await this.db.rpc('clock_in_shift', {
       p_business: businessId,
       p_branch: branchId,
+      p_at: atIso ?? null,
     });
     if (error) throw normalizeError(error);
   }
 
-  async clockOutShift(businessId: string): Promise<void> {
+  async clockOutShift(businessId: string, atIso?: string): Promise<void> {
     const { error } = await this.db.rpc('clock_out_shift', {
       p_business: businessId,
+      p_at: atIso ?? null,
     });
     if (error) throw normalizeError(error);
   }

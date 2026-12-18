@@ -12,6 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
@@ -33,6 +34,7 @@ import {
   getTodayYmd,
   SimpleDateFilter,
 } from '../../core/utils/dateUtils';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
@@ -91,24 +93,53 @@ export function InventoryScreen() {
   const [editIsBaseMilk, setEditIsBaseMilk] = useState(false);
   const [hasMoreMovements, setHasMoreMovements] = useState(false);
   const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeContext || !activeBranch) {
       setItems([]);
       setMovements([]);
       setHasMoreMovements(false);
+      setOfflineMode(false);
       setLoading(false);
       return;
     }
     setLoading(true);
     setErrorMsg(null);
+    setOfflineMode(false);
+
+    const pendingActions = await offlineStore
+      .listPendingActions(activeContext.business.id)
+      .catch(() => []);
+    const pendingStockAdjusts = pendingActions.filter(
+      (a) => a.kind === 'stock_adjust' && a.branchId === activeBranch.id
+    );
+
+    const applyLocalAdjustsToStock = (list: IngredientStock[]): IngredientStock[] => {
+      if (pendingStockAdjusts.length === 0) return list;
+      const deltaMap = new Map<string, number>();
+      for (const act of pendingStockAdjusts) {
+        const p = act.payload as Record<string, unknown>;
+        const ingId = String(p.ingredientId ?? '');
+        deltaMap.set(ingId, (deltaMap.get(ingId) ?? 0) + Number(p.delta ?? 0));
+      }
+      return list.map((it) => ({
+        ...it,
+        quantity: it.quantity + (deltaMap.get(it.id) ?? 0),
+      }));
+    };
+
+    const stockCacheKey = `inventory_stock_${activeContext.business.id}_${activeBranch.id}`;
+    const movCacheKey = `inventory_movements_${activeBranch.id}_${movFilter}_${customDate}`;
+
     try {
       if (tab === 'stock') {
         const stockList = await repo.fetchIngredientsWithStock(
           activeContext.business.id,
           activeBranch.id
         );
-        setItems(stockList);
+        void offlineStore.saveCache(stockCacheKey, stockList);
+        setItems(applyLocalAdjustsToStock(stockList));
       } else {
         const win = getSimpleDateWindow(movFilter, customDate);
         if (!win) {
@@ -123,11 +154,51 @@ export function InventoryScreen() {
           limit: MOVEMENTS_PAGE_SIZE,
           offset: 0,
         });
-        setMovements(movList);
+        void offlineStore.saveCache(movCacheKey, movList);
+        const localMovs: InventoryMovementItem[] = pendingStockAdjusts.map((a, idx) => {
+          const p = a.payload as Record<string, unknown>;
+          return {
+            id: -(idx + 1),
+            ingredientName: String(p.ingredientName ?? 'Ingredient'),
+            unit: String(p.unit ?? ''),
+            delta: Number(p.delta ?? 0),
+            reason: `${String(p.reason ?? 'restock')} (Offline)`,
+            note: p.note ? String(p.note) : null,
+            createdAt: a.createdAt,
+          };
+        });
+        setMovements([...localMovs, ...movList]);
         setHasMoreMovements(movList.length === MOVEMENTS_PAGE_SIZE);
       }
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+        if (tab === 'stock') {
+          const cached = await offlineStore.loadCache<IngredientStock[]>(stockCacheKey).catch(() => null);
+          if (cached) setItems(applyLocalAdjustsToStock(cached.data));
+        } else {
+          const cached = await offlineStore
+            .loadCache<InventoryMovementItem[]>(movCacheKey)
+            .catch(() => null);
+          const localMovs: InventoryMovementItem[] = pendingStockAdjusts.map((a, idx) => {
+            const p = a.payload as Record<string, unknown>;
+            return {
+              id: -(idx + 1),
+              ingredientName: String(p.ingredientName ?? 'Ingredient'),
+              unit: String(p.unit ?? ''),
+              delta: Number(p.delta ?? 0),
+              reason: `${String(p.reason ?? 'restock')} (Offline)`,
+              note: p.note ? String(p.note) : null,
+              createdAt: a.createdAt,
+            };
+          });
+          setMovements([...localMovs, ...(cached?.data ?? [])]);
+          setHasMoreMovements(false);
+        }
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     } finally {
       setLoading(false);
     }
@@ -282,7 +353,28 @@ export function InventoryScreen() {
       if (activeContext) invalidateCatalogCache(activeContext.business.id);
       await load();
     } catch (e) {
-      setFormError(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR' && activeContext) {
+        await offlineStore.enqueueAction({
+          id: Crypto.randomUUID(),
+          businessId: activeContext.business.id,
+          branchId: activeBranch.id,
+          kind: 'stock_adjust',
+          payload: {
+            branchId: activeBranch.id,
+            ingredientId: managing.id,
+            ingredientName: managing.name,
+            unit: managing.unit,
+            delta,
+            reason,
+            note: noteInput.trim() || undefined,
+          },
+        });
+        setManaging(null);
+        await load();
+      } else {
+        setFormError(norm.userMessage);
+      }
     } finally {
       setBusy(false);
     }
@@ -449,6 +541,12 @@ export function InventoryScreen() {
       ) : null}
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+      {offlineMode ? (
+        <Banner
+          message="Offline mode — showing cached inventory. Stock adjustments will queue locally and auto-sync."
+          tone="warning"
+        />
+      ) : null}
 
       {tab === 'stock' ? (
         <FlatList

@@ -19,6 +19,7 @@ import {
   RoleOption,
   SupabaseManagementRepository,
 } from '../../infrastructure/repositories/ManagementRepository';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -65,12 +66,16 @@ export function SettingsScreen() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRoleId, setInviteRoleId] = useState('');
   const [managingMember, setManagingMember] = useState<BusinessMemberItem | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const loadTeam = useCallback(async () => {
     if (!activeContext || !canManageEmployees) {
       setMembers([]);
+      setOfflineMode(false);
       return;
     }
+    setOfflineMode(false);
+    const cacheKey = `settings_team_${activeContext.business.id}`;
     try {
       const [mList, rList] = await Promise.all([
         repo.fetchMembers(activeContext.business.id),
@@ -78,12 +83,25 @@ export function SettingsScreen() {
       ]);
       setMembers(mList);
       setRoles(rList);
+      void offlineStore.saveCache(cacheKey, { members: mList, roles: rList });
       const firstRoleId = rList[0]?.id;
       if (firstRoleId) {
         setInviteRoleId((prev) => prev || firstRoleId);
       }
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+        const cached = await offlineStore
+          .loadCache<{ members: BusinessMemberItem[]; roles: RoleOption[] }>(cacheKey)
+          .catch(() => null);
+        if (cached) {
+          setMembers(cached.data.members);
+          setRoles(cached.data.roles);
+        }
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     }
   }, [activeContext, canManageEmployees, repo]);
 
@@ -268,6 +286,9 @@ export function SettingsScreen() {
 
         {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
         {infoMsg ? <Banner message={infoMsg} tone="success" /> : null}
+        {offlineMode ? (
+          <Banner message="Offline mode — showing cached team list (read-only)." tone="warning" />
+        ) : null}
 
         <Card style={styles.section}>
           <Text style={styles.label}>Account</Text>

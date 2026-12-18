@@ -14,6 +14,7 @@ import {
   getTodayYmd,
   SimpleDateFilter,
 } from '../../core/utils/dateUtils';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
 
@@ -40,6 +41,7 @@ export function ShiftLogsScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const loadShifts = useCallback(async () => {
     if (!activeContext) return;
@@ -51,20 +53,45 @@ export function ShiftLogsScreen() {
     }
     setLoading(true);
     setErrorMsg(null);
+    setOfflineMode(false);
+    const cacheKey = `shifts_${activeContext.business.id}_${dateFilter}_${customDate}`;
+
+    const pendingActions = await offlineStore
+      .listPendingActions(activeContext.business.id)
+      .catch(() => []);
+    const localClockIns: ShiftLogItem[] = pendingActions
+      .filter((a) => a.kind === 'shift_clock_in')
+      .map((a) => ({
+        id: `offline-${a.id}`,
+        userId: session?.user.id ?? 'local',
+        fullName: 'Offline Clock-In (Pending Sync)',
+        clockInAt: String((a.payload as Record<string, unknown>).timestamp ?? a.createdAt),
+        clockOutAt: null,
+      }));
+
     try {
       const list = await repo.fetchShiftLogs(activeContext.business.id, {
         ...win,
         limit: SHIFTS_PAGE_SIZE,
         offset: 0,
       });
-      setShifts(list);
+      void offlineStore.saveCache(cacheKey, list);
+      setShifts([...localClockIns, ...list]);
       setHasMore(list.length === SHIFTS_PAGE_SIZE);
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+        const cached = await offlineStore.loadCache<ShiftLogItem[]>(cacheKey).catch(() => null);
+        setShifts([...localClockIns, ...(cached?.data ?? [])]);
+        setHasMore(false);
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     } finally {
       setLoading(false);
     }
-  }, [activeContext, dateFilter, customDate, repo]);
+  }, [activeContext, dateFilter, customDate, repo, session?.user.id]);
 
   const loadMoreShifts = useCallback(async () => {
     if (!activeContext || loadingMore || !hasMore) return;
@@ -138,6 +165,12 @@ export function ShiftLogsScreen() {
       ) : null}
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+      {offlineMode ? (
+        <Banner
+          message="Offline mode — showing cached shift logs. Offline clock-in/out events will auto-sync."
+          tone="warning"
+        />
+      ) : null}
 
       <Card style={{ marginBottom: theme.spacing.md }}>
         <View style={styles.summaryRow}>

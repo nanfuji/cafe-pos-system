@@ -23,6 +23,7 @@ import {
   IngredientStock,
   SupabaseInventoryRepository,
 } from '../../infrastructure/repositories/InventoryRepository';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
@@ -58,11 +59,14 @@ export function ProductsScreen() {
   const [isAvailable, setIsAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeContext) return;
     setLoading(true);
     setErrorMsg(null);
+    setOfflineMode(false);
+    const cacheKey = `products_view_${activeContext.business.id}`;
     try {
       const [snap, ingList] = await Promise.all([
         repo.fetchCatalog(activeContext.business.id),
@@ -71,8 +75,28 @@ export function ProductsScreen() {
       setCategories(snap.categories);
       setProducts(snap.products);
       setIngredients(ingList);
+      void offlineStore.saveCache(cacheKey, {
+        categories: snap.categories,
+        products: snap.products,
+        ingredients: ingList,
+      });
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+        const cached = await offlineStore
+          .loadCache<{ categories: Category[]; products: Product[]; ingredients: IngredientStock[] }>(
+            cacheKey
+          )
+          .catch(() => null);
+        if (cached) {
+          setCategories(cached.data.categories);
+          setProducts(cached.data.products);
+          setIngredients(cached.data.ingredients);
+        }
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     } finally {
       setLoading(false);
     }
@@ -258,6 +282,9 @@ export function ProductsScreen() {
       </View>
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+      {offlineMode ? (
+        <Banner message="Offline mode — showing cached products (read-only)." tone="warning" />
+      ) : null}
 
       <FlatList
         data={products}

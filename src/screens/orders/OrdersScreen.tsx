@@ -11,12 +11,15 @@ import {
   Text,
   View,
 } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import { DatePickerField } from '../../components/DatePickerField';
 import { Banner, Button, Card, Screen, TextField } from '../../components/ui';
 import { normalizeError } from '../../core/errors/AppError';
 import { confirmDestructive } from '../../core/utils/confirmAlert';
 import { parsePesoToCentavos } from '../../domain/money';
+import { PricingService } from '../../domain/pricing';
 import { formatCentavos } from '../../domain/services/CartService';
+import { SupabaseInventoryRepository } from '../../infrastructure/repositories/InventoryRepository';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import {
   OrderDetails,
@@ -26,8 +29,12 @@ import {
   SupabaseOrderRepository,
 } from '../../infrastructure/repositories/OrderRepository';
 import { getDayWindow, getTodayYmd, SimpleDateFilter } from '../../core/utils/dateUtils';
-import { offlineStore, OutboxOrder } from '../../infrastructure/storage/OfflineStore';
-import { syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
+import {
+  OfflineActionItem,
+  offlineStore,
+  OutboxOrder,
+} from '../../infrastructure/storage/OfflineStore';
+import { syncPendingActions, syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -40,6 +47,7 @@ export function OrdersScreen() {
   const db = useMemo(() => getSupabaseClient(), []);
   const repo = useMemo(() => new SupabaseOrderRepository(db), [db]);
   const mgmtRepo = useMemo(() => new SupabaseManagementRepository(db), [db]);
+  const invRepo = useMemo(() => new SupabaseInventoryRepository(db), [db]);
 
   const canManageOrders = hasPermission('orders.manage');
   const canEditPettyCash = hasPermission('employees.manage');
@@ -53,6 +61,7 @@ export function OrdersScreen() {
   const [register, setRegister] = useState<RegisterSummary | null>(null);
   const [expenses, setExpenses] = useState<RegisterExpenseItem[]>([]);
   const [pendingOrders, setPendingOrders] = useState<OutboxOrder[]>([]);
+  const [pendingActions, setPendingActions] = useState<OfflineActionItem[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -103,13 +112,20 @@ export function OrdersScreen() {
     const regStart = win.startIso ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
     const regEnd = win.endIso ?? new Date(Date.now() + 60_000).toISOString();
 
-    // Always read local offline orders first so they still display even when completely offline
+    // Always read local offline orders & actions first so they still display even when offline
     try {
-      const pending = await offlineStore.listPendingOrders(activeContext.business.id);
+      const [pending, actions] = await Promise.all([
+        offlineStore.listPendingOrders(activeContext.business.id),
+        offlineStore.listPendingActions(activeContext.business.id),
+      ]);
       setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
+      setPendingActions(actions.filter((a) => a.branchId === activeBranch.id));
     } catch {
       setPendingOrders([]);
+      setPendingActions([]);
     }
+
+    const cacheKey = `orders_view_${activeBranch.id}_${dateFilter}_${customDate}`;
 
     try {
       const [list, regSummary, expList] = await Promise.all([
@@ -127,10 +143,28 @@ export function OrdersScreen() {
       setHasMore(list.length === ORDERS_PAGE_SIZE);
       setRegister(regSummary);
       setExpenses(expList);
+      void offlineStore.saveCache(cacheKey, {
+        orders: list,
+        register: regSummary,
+        expenses: expList,
+      });
     } catch (e) {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR') {
         setOfflineMode(true);
+        const cached = await offlineStore
+          .loadCache<{
+            orders: OrderSummary[];
+            register: RegisterSummary | null;
+            expenses: RegisterExpenseItem[];
+          }>(cacheKey)
+          .catch(() => null);
+        if (cached) {
+          setOrders(cached.data.orders);
+          setRegister(cached.data.register);
+          setExpenses(cached.data.expenses);
+          setHasMore(false);
+        }
       } else {
         setErrorMsg(norm.userMessage);
       }
@@ -174,8 +208,46 @@ export function OrdersScreen() {
     });
   }, [pendingOrders, dateFilter, customDate]);
 
+  const matchingPendingExpenses = useMemo<RegisterExpenseItem[]>(() => {
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win) return [];
+    return pendingActions
+      .filter((a) => a.kind === 'expense_add')
+      .filter((a) => {
+        const sd = String((a.payload as Record<string, unknown>).shiftDate ?? '');
+        if (!win.shiftDate) return true;
+        return sd === win.shiftDate;
+      })
+      .map((a) => {
+        const p = a.payload as Record<string, unknown>;
+        return {
+          id: `offline-${a.id}`,
+          amount: Number(p.amount ?? 0),
+          description: `${String(p.description ?? '')} (Offline)`,
+          createdAt: a.createdAt,
+        };
+      });
+  }, [pendingActions, dateFilter, customDate]);
+
+  const displayExpenses = useMemo(
+    () => [...matchingPendingExpenses, ...expenses],
+    [matchingPendingExpenses, expenses]
+  );
+
   const effectiveRegister = useMemo<RegisterSummary | null>(() => {
-    if (!register && matchingPendingOrders.length === 0) return null;
+    const win = getDayWindow(dateFilter, customDate);
+    const matchingPetty = pendingActions
+      .filter((a) => a.kind === 'petty_cash_set')
+      .filter((a) => {
+        const sd = String((a.payload as Record<string, unknown>).shiftDate ?? '');
+        return !win?.shiftDate || sd === win.shiftDate;
+      });
+    const latestPetty =
+      matchingPetty.length > 0 ? matchingPetty[matchingPetty.length - 1] : null;
+
+    if (!register && matchingPendingOrders.length === 0 && matchingPendingExpenses.length === 0 && !latestPetty) {
+      return null;
+    }
     const base: RegisterSummary = register ?? {
       totalSales: 0,
       cashSales: 0,
@@ -185,7 +257,6 @@ export function OrdersScreen() {
       totalExpenses: 0,
       expectedCashInRegister: 0,
     };
-    if (matchingPendingOrders.length === 0) return base;
 
     let offlineTotal = 0;
     let offlineCash = 0;
@@ -196,6 +267,11 @@ export function OrdersScreen() {
       if (method === 'cash') offlineCash += p.totalCentavos;
       else if (method === 'gcash' || method === 'maya') offlineQr += p.totalCentavos;
     }
+    const offlineExp = matchingPendingExpenses.reduce((sum, e) => sum + e.amount, 0);
+    const pettyCash = latestPetty
+      ? Number((latestPetty.payload as Record<string, unknown>).amount ?? base.pettyCash)
+      : base.pettyCash;
+    const pettyDelta = pettyCash - base.pettyCash;
 
     return {
       ...base,
@@ -203,9 +279,12 @@ export function OrdersScreen() {
       cashSales: base.cashSales + offlineCash,
       qrSales: base.qrSales + offlineQr,
       orderCount: base.orderCount + matchingPendingOrders.length,
-      expectedCashInRegister: base.expectedCashInRegister + offlineCash,
+      pettyCash,
+      totalExpenses: base.totalExpenses + offlineExp,
+      expectedCashInRegister:
+        base.expectedCashInRegister + offlineCash - offlineExp + pettyDelta,
     };
-  }, [register, matchingPendingOrders]);
+  }, [register, matchingPendingOrders, matchingPendingExpenses, pendingActions, dateFilter, customDate]);
 
   type OrderListItem =
     | { kind: 'synced'; key: string; createdAt: string; order: OrderSummary }
@@ -244,14 +323,24 @@ export function OrdersScreen() {
     setSyncing(true);
     setErrorMsg(null);
     try {
-      const res = await syncPendingOutbox({
-        businessId: activeContext.business.id,
-        branchId: activeBranch.id,
-        includeFailed: true,
-        orderRepo: repo,
-      });
-      if (res.failed > 0) {
-        setErrorMsg(`${res.failed} offline order(s) failed to sync.`);
+      const [orderRes, actionRes] = await Promise.all([
+        syncPendingOutbox({
+          businessId: activeContext.business.id,
+          branchId: activeBranch.id,
+          includeFailed: true,
+          orderRepo: repo,
+        }),
+        syncPendingActions({
+          businessId: activeContext.business.id,
+          includeFailed: true,
+          orderRepo: repo,
+          invRepo,
+          mgmtRepo,
+        }),
+      ]);
+      const totalFailed = orderRes.failed + actionRes.failed;
+      if (totalFailed > 0) {
+        setErrorMsg(`${totalFailed} offline item(s) failed to sync.`);
       }
       await loadOrders();
     } finally {
@@ -267,7 +356,7 @@ export function OrdersScreen() {
   };
 
   const savePettyCash = async () => {
-    if (!activeBranch) return;
+    if (!activeBranch || !activeContext) return;
     const centavos = parsePesoToCentavos(pettyInput);
     if (centavos === null) {
       setPettyError('Enter a valid non-negative amount.');
@@ -275,25 +364,43 @@ export function OrdersScreen() {
     }
     setSavingPetty(true);
     setPettyError(null);
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win?.shiftDate) {
+      setPettyError('Select a specific date.');
+      setSavingPetty(false);
+      return;
+    }
     try {
-      const win = getDayWindow(dateFilter, customDate);
-      if (!win?.shiftDate) {
-        setPettyError('Select a specific date.');
-        setSavingPetty(false);
-        return;
-      }
       await repo.setPettyCash(activeBranch.id, win.shiftDate, centavos, pettyNote);
       setPettyOpen(false);
       await loadOrders();
     } catch (e) {
-      setPettyError(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        await offlineStore.enqueueAction({
+          id: Crypto.randomUUID(),
+          businessId: activeContext.business.id,
+          branchId: activeBranch.id,
+          kind: 'petty_cash_set',
+          payload: {
+            branchId: activeBranch.id,
+            shiftDate: win.shiftDate,
+            amount: centavos,
+            note: pettyNote.trim() || undefined,
+          },
+        });
+        setPettyOpen(false);
+        await loadOrders();
+      } else {
+        setPettyError(norm.userMessage);
+      }
     } finally {
       setSavingPetty(false);
     }
   };
 
   const saveExpense = async () => {
-    if (!activeBranch) return;
+    if (!activeBranch || !activeContext) return;
     const centavos = parsePesoToCentavos(expenseAmt);
     if (centavos === null || centavos <= 0) {
       setExpenseError('Enter a positive expense amount.');
@@ -305,13 +412,13 @@ export function OrdersScreen() {
     }
     setSavingExpense(true);
     setExpenseError(null);
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win?.shiftDate) {
+      setExpenseError('Select a specific date.');
+      setSavingExpense(false);
+      return;
+    }
     try {
-      const win = getDayWindow(dateFilter, customDate);
-      if (!win?.shiftDate) {
-        setExpenseError('Select a specific date.');
-        setSavingExpense(false);
-        return;
-      }
       if (editingExpense) {
         await repo.updateExpense(editingExpense.id, centavos, expenseDesc.trim());
       } else {
@@ -323,7 +430,28 @@ export function OrdersScreen() {
       setExpenseDesc('');
       await loadOrders();
     } catch (e) {
-      setExpenseError(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR' && !editingExpense) {
+        await offlineStore.enqueueAction({
+          id: Crypto.randomUUID(),
+          businessId: activeContext.business.id,
+          branchId: activeBranch.id,
+          kind: 'expense_add',
+          payload: {
+            branchId: activeBranch.id,
+            shiftDate: win.shiftDate,
+            amount: centavos,
+            description: expenseDesc.trim(),
+          },
+        });
+        setExpenseOpen(false);
+        setEditingExpense(null);
+        setExpenseAmt('');
+        setExpenseDesc('');
+        await loadOrders();
+      } else {
+        setExpenseError(norm.userMessage);
+      }
     } finally {
       setSavingExpense(false);
     }
@@ -352,6 +480,127 @@ export function OrdersScreen() {
         }
       }
     );
+  };
+
+  const openPendingOrderDetail = async (p: OutboxOrder) => {
+    if (!activeContext) return;
+    setLoadingDetail(true);
+    try {
+      const cat = await offlineStore.loadCatalog(activeContext.business.id).catch(() => null);
+      const snap = cat?.snapshot;
+      const prodMap = new Map((snap?.products ?? []).map((pr) => [pr.id, pr]));
+      const subMap = new Map((snap?.substitutes ?? []).map((s) => [s.id, s]));
+      const addonMap = new Map((snap?.addons ?? []).map((a) => [a.id, a]));
+
+      let subtotal = 0;
+      let totalDiscount = 0;
+      const detailItems = p.payload.items.map((it, idx) => {
+        const prod = prodMap.get(it.productId);
+        let unitDelta = 0;
+        const opts: Array<{ group?: string; name: string; price_delta?: number }> = [];
+
+        const choiceLookup = new Map<string, { group: string; name: string; priceDelta: number }>();
+        for (const g of prod?.optionGroups ?? []) {
+          for (const c of g.choices) {
+            choiceLookup.set(c.id, { group: g.name, name: c.name, priceDelta: c.priceDelta });
+          }
+        }
+        for (const cid of it.choiceIds) {
+          const ch = choiceLookup.get(cid);
+          if (ch) {
+            unitDelta += ch.priceDelta;
+            opts.push({ group: ch.group, name: ch.name, price_delta: ch.priceDelta });
+          }
+        }
+        if (it.substituteIngredientId) {
+          const sub = subMap.get(it.substituteIngredientId);
+          const delta = sub?.substitutePrice ?? 0;
+          unitDelta += delta;
+          opts.push({
+            group: 'Substitute',
+            name: sub ? `Sub ${sub.name}` : 'Substitute',
+            price_delta: delta,
+          });
+        }
+        for (const aid of it.addonIngredientIds ?? []) {
+          const ad = addonMap.get(aid);
+          const delta = ad?.addonPrice ?? 0;
+          unitDelta += delta;
+          opts.push({
+            group: 'Extra',
+            name: ad ? `Extra ${ad.name}` : 'Extra',
+            price_delta: delta,
+          });
+        }
+
+        const unitPrice = (prod?.price ?? 0) + unitDelta;
+        const lineTotal = unitPrice * it.quantity;
+        subtotal += lineTotal;
+
+        if (it.discountBps && it.discountBps > 0) {
+          const discAmt = Math.floor((lineTotal * it.discountBps * 2 + 10000) / 20000);
+          totalDiscount += discAmt;
+          opts.push({
+            group: 'Discount',
+            name: `${Number((it.discountBps / 100).toFixed(2))}% Off`,
+            price_delta: -discAmt,
+          });
+        }
+
+        return {
+          id: `${p.idempotencyKey}-${idx}`,
+          productName: prod?.name ?? 'Menu Item',
+          unitPrice,
+          quantity: it.quantity,
+          options: opts,
+          note: it.note ?? null,
+          lineTotal,
+          isRefunded: false,
+        };
+      });
+
+      const pricing = new PricingService({
+        taxBasisPoints: activeContext.business.taxBasisPoints ?? 0,
+        taxInclusive: activeContext.business.taxInclusive ?? true,
+        serviceChargeBasisPoints: activeContext.business.serviceChargeBasisPoints ?? 0,
+      });
+      const calc = pricing.totals(
+        [
+          {
+            productName: 'Offline Order',
+            basePrice: subtotal || p.totalCentavos,
+            options: [],
+            quantity: 1,
+          },
+        ],
+        totalDiscount > 0 ? { kind: 'fixed', amount: totalDiscount } : undefined
+      );
+      const pay = p.payload.payment;
+      const tendered = pay.method === 'cash' ? pay.tendered : p.totalCentavos;
+
+      setSelectedOrder({
+        id: `pending-${p.idempotencyKey}`,
+        receiptNo: 0,
+        status: p.status === 'failed' ? 'sync_failed' : 'pending_sync',
+        subtotal: subtotal > 0 ? subtotal : p.totalCentavos,
+        discount: totalDiscount,
+        serviceCharge: subtotal > 0 ? calc.serviceCharge : 0,
+        tax: subtotal > 0 ? calc.tax : 0,
+        total: p.totalCentavos,
+        notes: p.payload.notes ?? null,
+        createdAt: p.payload.createdAt ?? p.createdAt,
+        paymentMethod: pay.method,
+        verification: pay.method === 'cash' ? 'cash' : 'manual',
+        paymentReference: pay.method !== 'cash' ? pay.reference : null,
+        tendered,
+        changeGiven: Math.max(0, tendered - p.totalCentavos),
+        isOffline: true,
+        items: detailItems,
+      });
+      setRefundSelectedIds(new Set());
+    } finally {
+      setLoadingDetail(false);
+    }
   };
 
   const openOrderDetail = async (orderId: string) => {
@@ -547,37 +796,40 @@ export function OrdersScreen() {
                 </View>
               </View>
 
-              {expenses.length > 0 ? (
+              {displayExpenses.length > 0 ? (
                 <View style={styles.expenseList}>
                   <Text style={[styles.meta, { fontWeight: '700', marginBottom: 4 }]}>
-                    Expenses ({expenses.length})
+                    Expenses ({displayExpenses.length})
                   </Text>
-                  {expenses.map((ex) => (
-                    <Pressable
-                      key={ex.id}
-                      style={styles.expenseRow}
-                      onPress={() => {
-                        if (!canProcessPayments) return;
-                        setEditingExpense(ex);
-                        setExpenseAmt((ex.amount / 100).toFixed(2));
-                        setExpenseDesc(ex.description);
-                        setExpenseError(null);
-                        setExpenseOpen(true);
-                      }}
-                    >
-                      <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text style={styles.meta}>
-                          {ex.description} {canProcessPayments ? '(Edit)' : ''}
+                  {displayExpenses.map((ex) => {
+                    const isLocal = ex.id.startsWith('offline-');
+                    return (
+                      <Pressable
+                        key={ex.id}
+                        style={styles.expenseRow}
+                        onPress={() => {
+                          if (!canProcessPayments || isLocal) return;
+                          setEditingExpense(ex);
+                          setExpenseAmt((ex.amount / 100).toFixed(2));
+                          setExpenseDesc(ex.description);
+                          setExpenseError(null);
+                          setExpenseOpen(true);
+                        }}
+                      >
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.meta}>
+                            {ex.description} {canProcessPayments && !isLocal ? '(Edit)' : ''}
+                          </Text>
+                          <Text style={[styles.meta, { fontSize: 11 }]}>
+                            {new Date(ex.createdAt).toLocaleString()}
+                          </Text>
+                        </View>
+                        <Text style={[styles.meta, { color: theme.colors.danger, fontWeight: '700' }]}>
+                          -{formatCentavos(ex.amount, currency)}
                         </Text>
-                        <Text style={[styles.meta, { fontSize: 11 }]}>
-                          {new Date(ex.createdAt).toLocaleString()}
-                        </Text>
-                      </View>
-                      <Text style={[styles.meta, { color: theme.colors.danger, fontWeight: '700' }]}>
-                        -{formatCentavos(ex.amount, currency)}
-                      </Text>
-                    </Pressable>
-                  ))}
+                      </Pressable>
+                    );
+                  })}
                 </View>
               ) : null}
             </Card>
@@ -594,50 +846,55 @@ export function OrdersScreen() {
             const ref = pay.method !== 'cash' ? pay.reference : null;
             const isFailed = p.status === 'failed';
             return (
-              <Card style={styles.offlineCard}>
-                <View style={styles.row}>
-                  <View style={styles.receiptRow}>
-                    <Text style={styles.receipt}>Offline Order</Text>
-                    <View
-                      style={[
-                        styles.offlineBadge,
-                        isFailed && { backgroundColor: '#FEE2E2', borderColor: '#DC2626' },
-                      ]}
-                    >
-                      <Text
+              <Pressable onPress={() => void openPendingOrderDetail(p)}>
+                <Card style={styles.offlineCard}>
+                  <View style={styles.row}>
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.receipt}>Offline Order</Text>
+                      <View
                         style={[
-                          styles.offlineBadgeText,
-                          isFailed && { color: '#B91C1C' },
+                          styles.offlineBadge,
+                          isFailed && { backgroundColor: '#FEE2E2', borderColor: '#DC2626' },
                         ]}
                       >
-                        {isFailed ? 'OFFLINE · SYNC FAILED' : 'OFFLINE · PENDING SYNC'}
-                      </Text>
+                        <Text
+                          style={[
+                            styles.offlineBadgeText,
+                            isFailed && { color: '#B91C1C' },
+                          ]}
+                        >
+                          {isFailed ? 'OFFLINE · SYNC FAILED' : 'OFFLINE · PENDING SYNC'}
+                        </Text>
+                      </View>
                     </View>
+                    <Text style={styles.total}>{formatCentavos(p.totalCentavos, currency)}</Text>
                   </View>
-                  <Text style={styles.total}>{formatCentavos(p.totalCentavos, currency)}</Text>
-                </View>
-                <View style={[styles.row, { marginTop: 6 }]}>
-                  <Text style={styles.meta}>
-                    {pay.method.toUpperCase()}
-                    {pay.method !== 'cash' ? ' (Manual Verified)' : ''} · {totalItems} item
-                    {totalItems === 1 ? '' : 's'}
+                  <View style={[styles.row, { marginTop: 6 }]}>
+                    <Text style={styles.meta}>
+                      {pay.method.toUpperCase()}
+                      {pay.method !== 'cash' ? ' (Manual Verified)' : ''} · {totalItems} item
+                      {totalItems === 1 ? '' : 's'}
+                    </Text>
+                    <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+                  </View>
+                  {ref ? (
+                    <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
+                      Ref: {ref}
+                    </Text>
+                  ) : null}
+                  {p.payload.notes ? (
+                    <Text style={[styles.meta, { marginTop: 4 }]}>Note: {p.payload.notes}</Text>
+                  ) : null}
+                  {isFailed && p.lastError ? (
+                    <Text style={[styles.meta, { marginTop: 4, color: theme.colors.danger }]}>
+                      Sync error: {p.lastError}
+                    </Text>
+                  ) : null}
+                  <Text style={[styles.meta, { marginTop: 4, color: theme.colors.accent }]}>
+                    Tap for full order details
                   </Text>
-                  <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
-                </View>
-                {ref ? (
-                  <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
-                    Ref: {ref}
-                  </Text>
-                ) : null}
-                {p.payload.notes ? (
-                  <Text style={[styles.meta, { marginTop: 4 }]}>Note: {p.payload.notes}</Text>
-                ) : null}
-                {isFailed && p.lastError ? (
-                  <Text style={[styles.meta, { marginTop: 4, color: theme.colors.danger }]}>
-                    Sync error: {p.lastError}
-                  </Text>
-                ) : null}
-              </Card>
+                </Card>
+              </Pressable>
             );
           }
 
@@ -699,7 +956,11 @@ export function OrdersScreen() {
                 <>
                   <View style={styles.row}>
                     <View style={styles.receiptRow}>
-                      <Text style={styles.modalTitle}>Receipt #{selectedOrder.receiptNo}</Text>
+                      <Text style={styles.modalTitle}>
+                        {selectedOrder.receiptNo > 0
+                          ? `Receipt #${selectedOrder.receiptNo}`
+                          : 'Offline Order'}
+                      </Text>
                       {selectedOrder.isOffline ? (
                         <View style={[styles.offlineBadge, { marginBottom: theme.spacing.md }]}>
                           <Text style={styles.offlineBadgeText}>OFFLINE</Text>

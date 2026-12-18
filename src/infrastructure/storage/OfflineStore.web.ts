@@ -15,9 +15,29 @@ export interface OutboxOrder {
   createdAt: string;
 }
 
+export type OfflineActionKind =
+  | 'expense_add'
+  | 'petty_cash_set'
+  | 'stock_adjust'
+  | 'shift_clock_in'
+  | 'shift_clock_out';
+
+export interface OfflineActionItem<T = Record<string, unknown>> {
+  id: string;
+  businessId: string;
+  branchId: string | null;
+  kind: OfflineActionKind;
+  payload: T;
+  status: OutboxStatus;
+  lastError: string | null;
+  createdAt: string;
+}
+
 const CATALOG_PREFIX = 'astro_pos_catalog_';
 const CONTEXT_PREFIX = 'astro_pos_context_';
+const KV_PREFIX = 'astro_pos_kv_';
 const OUTBOX_KEY = 'astro_pos_outbox_v1';
+const ACTION_OUTBOX_KEY = 'astro_pos_action_outbox_v1';
 
 function readStorage(key: string): string | null {
   try {
@@ -150,7 +170,7 @@ class WebOfflineStore {
       for (let i = 0; i < window.localStorage.length; i += 1) {
         const key = window.localStorage.key(i);
         if (!key) continue;
-        if (key.startsWith(CATALOG_PREFIX)) {
+        if (key.startsWith(CATALOG_PREFIX) || key.startsWith(KV_PREFIX)) {
           toRemove.push(key);
         } else if (userId ? key === `${CONTEXT_PREFIX}${userId}` : key.startsWith(CONTEXT_PREFIX)) {
           toRemove.push(key);
@@ -162,6 +182,81 @@ class WebOfflineStore {
     } catch {
       // Ignore storage access errors
     }
+  }
+
+  async saveCache<T>(key: string, data: T): Promise<void> {
+    writeStorage(
+      `${KV_PREFIX}${key}`,
+      JSON.stringify({ data, updatedAt: new Date().toISOString() })
+    );
+  }
+
+  async loadCache<T>(key: string): Promise<{ data: T; updatedAt: string } | null> {
+    const raw = readStorage(`${KV_PREFIX}${key}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as { data: T; updatedAt: string };
+    } catch {
+      return null;
+    }
+  }
+
+  private readAllActions(): OfflineActionItem[] {
+    const raw = readStorage(ACTION_OUTBOX_KEY);
+    if (!raw) return [];
+    try {
+      return JSON.parse(raw) as OfflineActionItem[];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeAllActions(list: OfflineActionItem[], throwOnError = false): void {
+    writeStorage(ACTION_OUTBOX_KEY, JSON.stringify(list), throwOnError);
+  }
+
+  async enqueueAction<T>(input: {
+    id: string;
+    businessId: string;
+    branchId?: string | null;
+    kind: OfflineActionKind;
+    payload: T;
+    createdAt?: string;
+  }): Promise<void> {
+    const all = this.readAllActions();
+    if (all.some((a) => a.id === input.id)) return;
+    all.push({
+      id: input.id,
+      businessId: input.businessId,
+      branchId: input.branchId ?? null,
+      kind: input.kind,
+      payload: input.payload as Record<string, unknown>,
+      status: 'local',
+      lastError: null,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+    });
+    this.writeAllActions(all, true);
+  }
+
+  async listPendingActions(businessId: string): Promise<OfflineActionItem[]> {
+    return this.readAllActions()
+      .filter((a) => a.businessId === businessId)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+
+  async setActionStatus(id: string, status: OutboxStatus, lastError: string | null): Promise<void> {
+    const all = this.readAllActions();
+    const target = all.find((a) => a.id === id);
+    if (target) {
+      target.status = status;
+      target.lastError = lastError;
+      this.writeAllActions(all);
+    }
+  }
+
+  async removeConfirmedAction(id: string): Promise<void> {
+    const next = this.readAllActions().filter((a) => a.id !== id);
+    this.writeAllActions(next);
   }
 }
 

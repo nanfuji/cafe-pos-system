@@ -16,6 +16,24 @@ export interface OutboxOrder {
   createdAt: string;
 }
 
+export type OfflineActionKind =
+  | 'expense_add'
+  | 'petty_cash_set'
+  | 'stock_adjust'
+  | 'shift_clock_in'
+  | 'shift_clock_out';
+
+export interface OfflineActionItem<T = Record<string, unknown>> {
+  id: string;
+  businessId: string;
+  branchId: string | null;
+  kind: OfflineActionKind;
+  payload: T;
+  status: OutboxStatus;
+  lastError: string | null;
+  createdAt: string;
+}
+
 class OfflineStore {
   private dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -43,6 +61,21 @@ class OfflineStore {
             user_id TEXT PRIMARY KEY NOT NULL,
             payload TEXT NOT NULL,
             updated_at TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS kv_cache (
+            cache_key TEXT PRIMARY KEY NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS action_outbox (
+            id TEXT PRIMARY KEY NOT NULL,
+            business_id TEXT NOT NULL,
+            branch_id TEXT,
+            kind TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            status TEXT NOT NULL,
+            last_error TEXT,
+            created_at TEXT NOT NULL
           );
         `);
         return db;
@@ -185,11 +218,101 @@ class OfflineStore {
   async clearAuthAndCatalogCaches(userId?: string): Promise<void> {
     const db = await this.getDb();
     await db.runAsync('DELETE FROM catalog_cache');
+    await db.runAsync('DELETE FROM kv_cache');
     if (userId) {
       await db.runAsync('DELETE FROM auth_context_cache WHERE user_id = ?', userId);
     } else {
       await db.runAsync('DELETE FROM auth_context_cache');
     }
+  }
+
+  async saveCache<T>(key: string, data: T): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT INTO kv_cache (cache_key, payload, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+      key,
+      JSON.stringify(data),
+      new Date().toISOString()
+    );
+  }
+
+  async loadCache<T>(key: string): Promise<{ data: T; updatedAt: string } | null> {
+    const db = await this.getDb();
+    const row = await db.getFirstAsync<{ payload: string; updated_at: string }>(
+      'SELECT payload, updated_at FROM kv_cache WHERE cache_key = ?',
+      key
+    );
+    if (!row) return null;
+    try {
+      return { data: JSON.parse(row.payload) as T, updatedAt: row.updated_at };
+    } catch {
+      return null;
+    }
+  }
+
+  async enqueueAction<T>(input: {
+    id: string;
+    businessId: string;
+    branchId?: string | null;
+    kind: OfflineActionKind;
+    payload: T;
+    createdAt?: string;
+  }): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      `INSERT OR IGNORE INTO action_outbox (id, business_id, branch_id, kind, payload, status, last_error, created_at)
+       VALUES (?, ?, ?, ?, ?, 'local', NULL, ?)`,
+      input.id,
+      input.businessId,
+      input.branchId ?? null,
+      input.kind,
+      JSON.stringify(input.payload),
+      input.createdAt ?? new Date().toISOString()
+    );
+  }
+
+  async listPendingActions(businessId: string): Promise<OfflineActionItem[]> {
+    const db = await this.getDb();
+    const rows = await db.getAllAsync<{
+      id: string;
+      business_id: string;
+      branch_id: string | null;
+      kind: OfflineActionKind;
+      payload: string;
+      status: OutboxStatus;
+      last_error: string | null;
+      created_at: string;
+    }>(
+      'SELECT * FROM action_outbox WHERE business_id = ? ORDER BY created_at ASC',
+      businessId
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      businessId: r.business_id,
+      branchId: r.branch_id,
+      kind: r.kind,
+      payload: JSON.parse(r.payload) as Record<string, unknown>,
+      status: r.status,
+      lastError: r.last_error,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async setActionStatus(id: string, status: OutboxStatus, lastError: string | null): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync(
+      'UPDATE action_outbox SET status = ?, last_error = ? WHERE id = ?',
+      status,
+      lastError,
+      id
+    );
+  }
+
+  async removeConfirmedAction(id: string): Promise<void> {
+    const db = await this.getDb();
+    await db.runAsync('DELETE FROM action_outbox WHERE id = ?', id);
   }
 }
 

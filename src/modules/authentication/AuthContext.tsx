@@ -6,10 +6,15 @@ import { Session } from '@supabase/supabase-js';
 import { AppError, normalizeError } from '../../core/errors/AppError';
 import { Branch, MemberContext } from '../../domain/entities/types';
 import { IAuthRepository, SupabaseAuthRepository } from '../../infrastructure/repositories/AuthRepository';
+import { SupabaseInventoryRepository } from '../../infrastructure/repositories/InventoryRepository';
 import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
 import { SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
 import { offlineStore } from '../../infrastructure/storage/OfflineStore';
-import { invalidateCatalogCache, syncPendingOutbox } from '../../infrastructure/storage/outboxSync';
+import {
+  invalidateCatalogCache,
+  syncPendingActions,
+  syncPendingOutbox,
+} from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 
 interface AuthState {
@@ -162,16 +167,30 @@ export function AuthProvider({
 
   const mgmtRepo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
   const orderRepo = useMemo(() => new SupabaseOrderRepository(getSupabaseClient()), []);
+  const invRepo = useMemo(() => new SupabaseInventoryRepository(getSupabaseClient()), []);
   const signingInRef = useRef(false);
 
   useEffect(() => {
     if (!session?.user.id || !activeContext || !activeBranch) return;
-    mgmtRepo.clockInShift(activeContext.business.id, activeBranch.id).catch(() => {
-      // Best-effort shift clock-in; ignore if offline
+    const bizId = activeContext.business.id;
+    const brId = activeBranch.id;
+    const nowIso = new Date().toISOString();
+    mgmtRepo.clockInShift(bizId, brId, nowIso).catch((err) => {
+      const norm = normalizeError(err);
+      if (norm.code === 'NETWORK_ERROR') {
+        void offlineStore.enqueueAction({
+          id: Crypto.randomUUID(),
+          businessId: bizId,
+          branchId: brId,
+          kind: 'shift_clock_in',
+          payload: { businessId: bizId, branchId: brId, timestamp: nowIso },
+          createdAt: nowIso,
+        });
+      }
     });
   }, [session?.user.id, activeContext?.business.id, activeBranch?.id, mgmtRepo]);
 
-  // Background auto-sync for queued offline orders (skips permanently failed rows)
+  // Background auto-sync for queued offline orders & actions (skips permanently failed rows)
   useEffect(() => {
     if (!session?.user.id || !activeContext) return;
     const businessId = activeContext.business.id;
@@ -181,6 +200,13 @@ export function AuthProvider({
         businessId,
         includeFailed: false,
         orderRepo,
+      });
+      void syncPendingActions({
+        businessId,
+        includeFailed: false,
+        orderRepo,
+        invRepo,
+        mgmtRepo,
       });
     };
 
@@ -194,7 +220,7 @@ export function AuthProvider({
       clearInterval(timer);
       appSub.remove();
     };
-  }, [session?.user.id, activeContext?.business.id, orderRepo]);
+  }, [session?.user.id, activeContext?.business.id, orderRepo, invRepo, mgmtRepo]);
 
   // Single active session check: keep session alive (1h TTL) & kick out if invalidated
   useEffect(() => {
@@ -275,7 +301,23 @@ export function AuthProvider({
     try {
       const token = await readDeviceToken();
       await Promise.all([
-        activeContext ? mgmtRepo.clockOutShift(activeContext.business.id).catch(() => {}) : Promise.resolve(),
+        activeContext
+          ? mgmtRepo.clockOutShift(activeContext.business.id, new Date().toISOString()).catch((err) => {
+              const norm = normalizeError(err);
+              if (norm.code === 'NETWORK_ERROR') {
+                const nowIso = new Date().toISOString();
+                return offlineStore.enqueueAction({
+                  id: Crypto.randomUUID(),
+                  businessId: activeContext.business.id,
+                  branchId: activeBranch?.id ?? null,
+                  kind: 'shift_clock_out',
+                  payload: { businessId: activeContext.business.id, timestamp: nowIso },
+                  createdAt: nowIso,
+                });
+              }
+              return undefined;
+            })
+          : Promise.resolve(),
         token ? repo.releaseActiveSession(token).catch(() => {}) : Promise.resolve(),
       ]);
       await repo.signOutLocal();

@@ -14,6 +14,7 @@ import {
   getDashboardRangeWindow,
   getTodayYmd,
 } from '../../core/utils/dateUtils';
+import { offlineStore } from '../../infrastructure/storage/OfflineStore';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -32,10 +33,12 @@ export function DashboardScreen() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeBranch) {
       setSummary(null);
+      setOfflineMode(false);
       setLoading(false);
       return;
     }
@@ -47,11 +50,21 @@ export function DashboardScreen() {
     }
     setLoading(true);
     setErrorMsg(null);
+    setOfflineMode(false);
+    const cacheKey = `dashboard_${activeBranch.id}_${range}_${appliedFrom}_${appliedTo}`;
     try {
       const data = await repo.fetchDashboardSummary(activeBranch.id, win.startIso, win.endIso);
       setSummary(data);
+      void offlineStore.saveCache(cacheKey, data);
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+        const cached = await offlineStore.loadCache<DashboardSummary>(cacheKey).catch(() => null);
+        if (cached) setSummary(cached.data);
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     } finally {
       setLoading(false);
     }
@@ -133,6 +146,9 @@ export function DashboardScreen() {
         ) : null}
 
         {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+        {offlineMode ? (
+          <Banner message="Offline mode — showing last synced dashboard snapshot." tone="warning" />
+        ) : null}
 
         {summary ? (
           <>

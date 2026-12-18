@@ -1,4 +1,6 @@
 import { normalizeError } from '../../core/errors/AppError';
+import { SupabaseInventoryRepository } from '../repositories/InventoryRepository';
+import { SupabaseManagementRepository } from '../repositories/ManagementRepository';
 import { SupabaseOrderRepository } from '../repositories/OrderRepository';
 import { offlineStore } from './OfflineStore';
 
@@ -93,5 +95,88 @@ export function invalidateCatalogCache(businessId?: string): void {
     catalogFetchedAt.delete(businessId);
   } else {
     catalogFetchedAt.clear();
+  }
+}
+
+let inFlightActionSync: Promise<SyncOutboxResult> | null = null;
+
+export async function syncPendingActions(params: {
+  businessId: string;
+  includeFailed: boolean;
+  orderRepo: SupabaseOrderRepository;
+  invRepo: SupabaseInventoryRepository;
+  mgmtRepo: SupabaseManagementRepository;
+}): Promise<SyncOutboxResult> {
+  if (inFlightActionSync) {
+    return { synced: 0, failed: 0, skippedDueToLock: true };
+  }
+
+  const run = (async (): Promise<SyncOutboxResult> => {
+    let synced = 0;
+    let failed = 0;
+    try {
+      const pending = await offlineStore.listPendingActions(params.businessId);
+      const targets = pending
+        .filter((a) => params.includeFailed || a.status !== 'failed')
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+      for (const action of targets) {
+        await offlineStore.setActionStatus(action.id, 'syncing', null);
+        try {
+          const p = action.payload as Record<string, unknown>;
+          if (action.kind === 'expense_add') {
+            await params.orderRepo.addExpense(
+              String(p.branchId),
+              String(p.shiftDate),
+              Number(p.amount),
+              String(p.description)
+            );
+          } else if (action.kind === 'petty_cash_set') {
+            await params.orderRepo.setPettyCash(
+              String(p.branchId),
+              String(p.shiftDate),
+              Number(p.amount),
+              p.note ? String(p.note) : undefined
+            );
+          } else if (action.kind === 'stock_adjust') {
+            await params.invRepo.adjustStock({
+              branchId: String(p.branchId),
+              ingredientId: String(p.ingredientId),
+              delta: Number(p.delta),
+              reason: p.reason as 'restock' | 'waste' | 'adjustment',
+              note: p.note ? String(p.note) : undefined,
+            });
+          } else if (action.kind === 'shift_clock_in') {
+            await params.mgmtRepo.clockInShift(
+              String(p.businessId),
+              String(p.branchId),
+              String(p.timestamp ?? action.createdAt)
+            );
+          } else if (action.kind === 'shift_clock_out') {
+            await params.mgmtRepo.clockOutShift(
+              String(p.businessId),
+              String(p.timestamp ?? action.createdAt)
+            );
+          }
+          await offlineStore.removeConfirmedAction(action.id);
+          synced += 1;
+        } catch (err) {
+          const norm = normalizeError(err);
+          await offlineStore.setActionStatus(action.id, 'failed', norm.userMessage);
+          failed += 1;
+          if (norm.retryable) break;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return { synced, failed, skippedDueToLock: false };
+  })();
+
+  inFlightActionSync = run;
+  try {
+    return await run;
+  } finally {
+    inFlightActionSync = null;
   }
 }
