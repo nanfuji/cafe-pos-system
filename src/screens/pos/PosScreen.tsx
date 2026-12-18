@@ -312,6 +312,13 @@ export function PosScreen() {
     };
 
     try {
+      if (pendingCount > 0 && activeContext) {
+        await syncPendingOutbox({
+          businessId: activeContext.business.id,
+          includeFailed: false,
+          orderRepo,
+        });
+      }
       const res = await orderRepo.createOrder(orderInput);
 
       cart.clear();
@@ -320,6 +327,7 @@ export function PosScreen() {
       setCartTick((t) => t + 1);
       setCheckoutOpen(false);
       setReceipt(res);
+      if (pendingCount > 0) void refreshPending();
     } catch (e) {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR' && canQueueOffline(payment.method) && activeContext) {

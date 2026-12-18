@@ -31,11 +31,17 @@ export async function syncPendingOutbox(params: {
     let failed = 0;
     try {
       const pending = await offlineStore.listPendingOrders(params.businessId);
-      const targets = pending.filter((item) => {
-        if (params.branchId && item.branchId !== params.branchId) return false;
-        if (!params.includeFailed && item.status === 'failed') return false;
-        return true;
-      });
+      const targets = pending
+        .filter((item) => {
+          if (params.branchId && item.branchId !== params.branchId) return false;
+          if (!params.includeFailed && item.status === 'failed') return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const ta = new Date(a.payload.createdAt ?? a.createdAt).getTime();
+          const tb = new Date(b.payload.createdAt ?? b.createdAt).getTime();
+          return ta - tb;
+        });
 
       for (const item of targets) {
         await offlineStore.setStatus(item.idempotencyKey, 'syncing', null);

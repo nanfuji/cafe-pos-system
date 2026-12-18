@@ -68,11 +68,18 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
             }}
           >
             {icon ? (
-              <Image
-                source={focused ? icon.active : icon.inactive}
-                style={{ width: 32, height: 32 }}
-                resizeMode="contain"
-              />
+              <View style={{ width: 32, height: 32 }}>
+                <Image
+                  source={icon.inactive}
+                  style={{ width: 32, height: 32, position: 'absolute', opacity: focused ? 0 : 1 }}
+                  resizeMode="contain"
+                />
+                <Image
+                  source={icon.active}
+                  style={{ width: 32, height: 32, position: 'absolute', opacity: focused ? 1 : 0 }}
+                  resizeMode="contain"
+                />
+              </View>
             ) : null}
           </Pressable>
         );
