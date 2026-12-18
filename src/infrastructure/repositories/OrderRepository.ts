@@ -24,6 +24,7 @@ export interface CreateOrderInput {
   discountAmount?: Centavos;
   notes?: string;
   createdAt?: string;
+  isOffline?: boolean;
 }
 
 export interface OrderSummary {
@@ -35,6 +36,7 @@ export interface OrderSummary {
   paymentMethod: string;
   verification: string;
   paymentReference: string | null;
+  isOffline?: boolean;
 }
 
 export interface OrderDetailItem {
@@ -64,6 +66,7 @@ export interface OrderDetails {
   paymentReference: string | null;
   tendered: Centavos;
   changeGiven: Centavos;
+  isOffline?: boolean;
   items: OrderDetailItem[];
 }
 
@@ -127,6 +130,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
       p_notes: input.notes ?? null,
       p_discount_amount: input.discountAmount ?? 0,
       p_created_at: input.createdAt ?? null,
+      p_is_offline: Boolean(input.isOffline),
     });
 
     if (error) throw normalizeError(error);
@@ -149,7 +153,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
   async fetchRecentOrders(branchId: string, options: FetchOrdersOptions = {}): Promise<OrderSummary[]> {
     let query = this.db
       .from('orders')
-      .select('id, receipt_no, status, total, created_at, payments ( method, verification, reference )')
+      .select('id, receipt_no, status, total, created_at, is_offline, payments ( method, verification, reference )')
       .eq('branch_id', branchId);
 
     if (options.startIso) query = query.gte('created_at', options.startIso);
@@ -178,6 +182,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
         paymentMethod: firstPay?.method ?? 'unknown',
         verification: firstPay?.verification ?? 'unknown',
         paymentReference: firstPay?.reference ?? null,
+        isOffline: Boolean(o.is_offline),
       };
     });
   }
@@ -186,7 +191,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
     const { data, error } = await this.db
       .from('orders')
       .select(`
-        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at,
+        id, receipt_no, status, subtotal, discount, service_charge, tax, total, notes, created_at, is_offline,
         order_items ( id, product_name, unit_price, quantity, options, note, line_total, is_refunded ),
         payments ( method, verification, reference, tendered, change_given )
       `)
@@ -232,6 +237,7 @@ export class SupabaseOrderRepository implements IOrderRepository {
       paymentReference: p?.reference ?? null,
       tendered: Number(p?.tendered ?? data.total),
       changeGiven: Number(p?.change_given ?? 0),
+      isOffline: Boolean(data.is_offline),
       items: rawItems.map((it) => ({
         id: String(it.id),
         productName: String(it.product_name),

@@ -78,6 +78,7 @@ export function OrdersScreen() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
@@ -86,6 +87,7 @@ export function OrdersScreen() {
       setExpenses([]);
       setRegister(null);
       setHasMore(false);
+      setOfflineMode(false);
       setLoading(false);
       return;
     }
@@ -97,11 +99,20 @@ export function OrdersScreen() {
     }
     setLoading(true);
     setErrorMsg(null);
+    setOfflineMode(false);
     const regStart = win.startIso ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
     const regEnd = win.endIso ?? new Date(Date.now() + 60_000).toISOString();
 
+    // Always read local offline orders first so they still display even when completely offline
     try {
-      const [list, regSummary, expList, pending] = await Promise.all([
+      const pending = await offlineStore.listPendingOrders(activeContext.business.id);
+      setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
+    } catch {
+      setPendingOrders([]);
+    }
+
+    try {
+      const [list, regSummary, expList] = await Promise.all([
         repo.fetchRecentOrders(activeBranch.id, {
           startIso: win.startIso,
           endIso: win.endIso,
@@ -111,15 +122,18 @@ export function OrdersScreen() {
         }),
         repo.fetchRegisterSummary(activeBranch.id, regStart, regEnd, win.shiftDate),
         repo.fetchExpenses(activeBranch.id, win.shiftDate),
-        offlineStore.listPendingOrders(activeContext.business.id),
       ]);
       setOrders(list);
       setHasMore(list.length === ORDERS_PAGE_SIZE);
       setRegister(regSummary);
       setExpenses(expList);
-      setPendingOrders(pending.filter((p) => p.branchId === activeBranch.id));
     } catch (e) {
-      setErrorMsg(normalizeError(e).userMessage);
+      const norm = normalizeError(e);
+      if (norm.code === 'NETWORK_ERROR') {
+        setOfflineMode(true);
+      } else {
+        setErrorMsg(norm.userMessage);
+      }
     } finally {
       setLoading(false);
     }
@@ -147,10 +161,77 @@ export function OrdersScreen() {
     }
   }, [activeBranch, loadingMore, hasMore, dateFilter, customDate, repo, orders.length]);
 
-  const sortedOrders = useMemo(
-    () => (sortAsc ? [...orders].reverse() : orders),
-    [orders, sortAsc]
-  );
+  const matchingPendingOrders = useMemo(() => {
+    const win = getDayWindow(dateFilter, customDate);
+    if (!win) return [];
+    const startMs = win.startIso ? new Date(win.startIso).getTime() : null;
+    const endMs = win.endIso ? new Date(win.endIso).getTime() : null;
+    return pendingOrders.filter((p) => {
+      const ts = new Date(p.payload.createdAt ?? p.createdAt).getTime();
+      if (startMs !== null && ts < startMs) return false;
+      if (endMs !== null && ts >= endMs) return false;
+      return true;
+    });
+  }, [pendingOrders, dateFilter, customDate]);
+
+  const effectiveRegister = useMemo<RegisterSummary | null>(() => {
+    if (!register && matchingPendingOrders.length === 0) return null;
+    const base: RegisterSummary = register ?? {
+      totalSales: 0,
+      cashSales: 0,
+      qrSales: 0,
+      orderCount: 0,
+      pettyCash: 0,
+      totalExpenses: 0,
+      expectedCashInRegister: 0,
+    };
+    if (matchingPendingOrders.length === 0) return base;
+
+    let offlineTotal = 0;
+    let offlineCash = 0;
+    let offlineQr = 0;
+    for (const p of matchingPendingOrders) {
+      offlineTotal += p.totalCentavos;
+      const method = p.payload.payment.method;
+      if (method === 'cash') offlineCash += p.totalCentavos;
+      else if (method === 'gcash' || method === 'maya') offlineQr += p.totalCentavos;
+    }
+
+    return {
+      ...base,
+      totalSales: base.totalSales + offlineTotal,
+      cashSales: base.cashSales + offlineCash,
+      qrSales: base.qrSales + offlineQr,
+      orderCount: base.orderCount + matchingPendingOrders.length,
+      expectedCashInRegister: base.expectedCashInRegister + offlineCash,
+    };
+  }, [register, matchingPendingOrders]);
+
+  type OrderListItem =
+    | { kind: 'synced'; key: string; createdAt: string; order: OrderSummary }
+    | { kind: 'pending'; key: string; createdAt: string; pending: OutboxOrder };
+
+  const displayOrders = useMemo<OrderListItem[]>(() => {
+    const combined: OrderListItem[] = [
+      ...matchingPendingOrders.map((p) => ({
+        kind: 'pending' as const,
+        key: `pending-${p.idempotencyKey}`,
+        createdAt: p.payload.createdAt ?? p.createdAt,
+        pending: p,
+      })),
+      ...orders.map((o) => ({
+        kind: 'synced' as const,
+        key: o.id,
+        createdAt: o.createdAt,
+        order: o,
+      })),
+    ];
+    combined.sort((a, b) => {
+      const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return sortAsc ? -diff : diff;
+    });
+    return combined;
+  }, [orders, matchingPendingOrders, sortAsc]);
 
   useFocusEffect(
     useCallback(() => {
@@ -355,6 +436,12 @@ export function OrdersScreen() {
       ) : null}
 
       {errorMsg ? <Banner message={errorMsg} tone="danger" /> : null}
+      {offlineMode ? (
+        <Banner
+          message="Offline mode — showing local offline transactions. They will auto-sync when internet returns."
+          tone="warning"
+        />
+      ) : null}
 
       {pendingOrders.length > 0 ? (
         <Card style={{ marginBottom: theme.spacing.md, backgroundColor: theme.colors.warningSoft }}>
@@ -369,8 +456,8 @@ export function OrdersScreen() {
       ) : null}
 
       <FlatList
-        data={sortedOrders}
-        keyExtractor={(o) => o.id}
+        data={displayOrders}
+        keyExtractor={(o) => o.key}
         refreshing={loading || loadingDetail}
         onRefresh={loadOrders}
         initialNumToRender={12}
@@ -379,7 +466,7 @@ export function OrdersScreen() {
         removeClippedSubviews
         contentContainerStyle={{ gap: theme.spacing.md, paddingBottom: 24 }}
         ListHeaderComponent={
-          register ? (
+          effectiveRegister ? (
             <Card style={{ marginBottom: theme.spacing.xs }}>
               <View style={styles.row}>
                 <Text style={styles.tallyTitle}>
@@ -414,33 +501,48 @@ export function OrdersScreen() {
                 </View>
               </View>
 
+              {matchingPendingOrders.length > 0 ? (
+                <Text style={styles.offlineTallyNote}>
+                  Includes {matchingPendingOrders.length} offline transaction
+                  {matchingPendingOrders.length > 1 ? 's' : ''} (pending sync)
+                </Text>
+              ) : null}
+
               <View style={styles.tallyGrid}>
                 <View style={styles.tallyCell}>
-                  <Text style={styles.meta}>Total Sales ({register.orderCount})</Text>
-                  <Text style={styles.tallyVal}>{formatCentavos(register.totalSales, currency)}</Text>
+                  <Text style={styles.meta}>Total Sales ({effectiveRegister.orderCount})</Text>
+                  <Text style={styles.tallyVal}>
+                    {formatCentavos(effectiveRegister.totalSales, currency)}
+                  </Text>
                 </View>
                 <View style={styles.tallyCell}>
                   <Text style={styles.meta}>Cash Sales</Text>
-                  <Text style={styles.tallyVal}>{formatCentavos(register.cashSales, currency)}</Text>
+                  <Text style={styles.tallyVal}>
+                    {formatCentavos(effectiveRegister.cashSales, currency)}
+                  </Text>
                 </View>
                 <View style={styles.tallyCell}>
                   <Text style={styles.meta}>QR Sales (GCash/Maya)</Text>
-                  <Text style={styles.tallyVal}>{formatCentavos(register.qrSales, currency)}</Text>
+                  <Text style={styles.tallyVal}>
+                    {formatCentavos(effectiveRegister.qrSales, currency)}
+                  </Text>
                 </View>
                 <View style={styles.tallyCell}>
                   <Text style={styles.meta}>Petty Cash (Float)</Text>
-                  <Text style={styles.tallyVal}>{formatCentavos(register.pettyCash, currency)}</Text>
+                  <Text style={styles.tallyVal}>
+                    {formatCentavos(effectiveRegister.pettyCash, currency)}
+                  </Text>
                 </View>
                 <View style={styles.tallyCell}>
                   <Text style={styles.meta}>Shop Expenses</Text>
                   <Text style={[styles.tallyVal, { color: theme.colors.danger }]}>
-                    -{formatCentavos(register.totalExpenses, currency)}
+                    -{formatCentavos(effectiveRegister.totalExpenses, currency)}
                   </Text>
                 </View>
                 <View style={styles.tallyCell}>
                   <Text style={styles.meta}>Expected Cash in Drawer</Text>
                   <Text style={[styles.tallyVal, { color: theme.colors.success }]}>
-                    {formatCentavos(register.expectedCashInRegister, currency)}
+                    {formatCentavos(effectiveRegister.expectedCashInRegister, currency)}
                   </Text>
                 </View>
               </View>
@@ -484,31 +586,95 @@ export function OrdersScreen() {
         ListEmptyComponent={
           <Text style={styles.empty}>{loading ? 'Loading orders...' : 'No orders for this period.'}</Text>
         }
-        renderItem={({ item }) => (
-          <Pressable onPress={() => void openOrderDetail(item.id)}>
-            <Card>
-              <View style={styles.row}>
-                <Text style={styles.receipt}>Receipt #{item.receiptNo}</Text>
-                <Text style={styles.total}>{formatCentavos(item.total, currency)}</Text>
-              </View>
-              <View style={[styles.row, { marginTop: 6 }]}>
-                <Text style={styles.meta}>
-                  {item.paymentMethod.toUpperCase()}
-                  {item.verification === 'manual' ? ' (Manual Verified)' : ''} · {item.status}
+        renderItem={({ item }) => {
+          if (item.kind === 'pending') {
+            const p = item.pending;
+            const totalItems = p.payload.items.reduce((sum, i) => sum + i.quantity, 0);
+            const pay = p.payload.payment;
+            const ref = pay.method !== 'cash' ? pay.reference : null;
+            const isFailed = p.status === 'failed';
+            return (
+              <Card style={styles.offlineCard}>
+                <View style={styles.row}>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receipt}>Offline Order</Text>
+                    <View
+                      style={[
+                        styles.offlineBadge,
+                        isFailed && { backgroundColor: '#FEE2E2', borderColor: '#DC2626' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.offlineBadgeText,
+                          isFailed && { color: '#B91C1C' },
+                        ]}
+                      >
+                        {isFailed ? 'OFFLINE · SYNC FAILED' : 'OFFLINE · PENDING SYNC'}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.total}>{formatCentavos(p.totalCentavos, currency)}</Text>
+                </View>
+                <View style={[styles.row, { marginTop: 6 }]}>
+                  <Text style={styles.meta}>
+                    {pay.method.toUpperCase()}
+                    {pay.method !== 'cash' ? ' (Manual Verified)' : ''} · {totalItems} item
+                    {totalItems === 1 ? '' : 's'}
+                  </Text>
+                  <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+                </View>
+                {ref ? (
+                  <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
+                    Ref: {ref}
+                  </Text>
+                ) : null}
+                {p.payload.notes ? (
+                  <Text style={[styles.meta, { marginTop: 4 }]}>Note: {p.payload.notes}</Text>
+                ) : null}
+                {isFailed && p.lastError ? (
+                  <Text style={[styles.meta, { marginTop: 4, color: theme.colors.danger }]}>
+                    Sync error: {p.lastError}
+                  </Text>
+                ) : null}
+              </Card>
+            );
+          }
+
+          const o = item.order;
+          return (
+            <Pressable onPress={() => void openOrderDetail(o.id)}>
+              <Card style={o.isOffline ? styles.offlineCard : undefined}>
+                <View style={styles.row}>
+                  <View style={styles.receiptRow}>
+                    <Text style={styles.receipt}>Receipt #{o.receiptNo}</Text>
+                    {o.isOffline ? (
+                      <View style={styles.offlineBadge}>
+                        <Text style={styles.offlineBadgeText}>OFFLINE</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.total}>{formatCentavos(o.total, currency)}</Text>
+                </View>
+                <View style={[styles.row, { marginTop: 6 }]}>
+                  <Text style={styles.meta}>
+                    {o.paymentMethod.toUpperCase()}
+                    {o.verification === 'manual' ? ' (Manual Verified)' : ''} · {o.status}
+                  </Text>
+                  <Text style={styles.meta}>{new Date(o.createdAt).toLocaleString()}</Text>
+                </View>
+                {o.paymentReference ? (
+                  <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
+                    Ref: {o.paymentReference}
+                  </Text>
+                ) : null}
+                <Text style={[styles.meta, { marginTop: 4, color: theme.colors.accent }]}>
+                  Tap for full order details
                 </Text>
-                <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
-              </View>
-              {item.paymentReference ? (
-                <Text style={[styles.meta, { marginTop: 4, fontWeight: '600', color: theme.colors.primary }]}>
-                  Ref: {item.paymentReference}
-                </Text>
-              ) : null}
-              <Text style={[styles.meta, { marginTop: 4, color: theme.colors.accent }]}>
-                Tap for full order details
-              </Text>
-            </Card>
-          </Pressable>
-        )}
+              </Card>
+            </Pressable>
+          );
+        }}
         ListFooterComponent={
           hasMore ? (
             <View style={{ paddingVertical: theme.spacing.md }}>
@@ -532,7 +698,14 @@ export function OrdersScreen() {
               {selectedOrder ? (
                 <>
                   <View style={styles.row}>
-                    <Text style={styles.modalTitle}>Receipt #{selectedOrder.receiptNo}</Text>
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.modalTitle}>Receipt #{selectedOrder.receiptNo}</Text>
+                      {selectedOrder.isOffline ? (
+                        <View style={[styles.offlineBadge, { marginBottom: theme.spacing.md }]}>
+                          <Text style={styles.offlineBadgeText}>OFFLINE</Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text style={styles.meta}>{selectedOrder.status.toUpperCase()}</Text>
                   </View>
                   <Text style={[styles.meta, { marginBottom: theme.spacing.md }]}>
@@ -811,6 +984,32 @@ const styles = StyleSheet.create({
   },
   expenseRow: { flexDirection: 'row', justifyContent: 'space-between' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  receiptRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', flex: 1 },
+  offlineCard: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#F59E0B',
+    borderLeftWidth: 4,
+    borderLeftColor: '#D97706',
+  },
+  offlineBadge: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#D97706',
+    borderRadius: theme.radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  offlineBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#B45309',
+  },
+  offlineTallyNote: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#B45309',
+    marginTop: 6,
+  },
   receipt: { fontSize: 16, fontWeight: '700', color: theme.colors.primary },
   total: { fontSize: 16, fontWeight: '700', color: theme.colors.accent },
   meta: { fontSize: 12, color: theme.colors.textSecondary },

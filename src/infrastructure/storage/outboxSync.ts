@@ -43,6 +43,7 @@ export async function syncPendingOutbox(params: {
           await params.orderRepo.createOrder({
             ...item.payload,
             createdAt: item.payload.createdAt ?? item.createdAt,
+            isOffline: true,
           });
           await offlineStore.removeConfirmed(item.idempotencyKey);
           synced += 1;
