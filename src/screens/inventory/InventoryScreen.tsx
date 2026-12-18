@@ -34,8 +34,10 @@ import {
   getTodayYmd,
   SimpleDateFilter,
 } from '../../core/utils/dateUtils';
-import { offlineStore } from '../../infrastructure/storage/OfflineStore';
-import { invalidateCatalogCache } from '../../infrastructure/storage/outboxSync';
+import { SupabaseManagementRepository } from '../../infrastructure/repositories/ManagementRepository';
+import { SupabaseOrderRepository } from '../../infrastructure/repositories/OrderRepository';
+import { OfflineActionItem, offlineStore } from '../../infrastructure/storage/OfflineStore';
+import { invalidateCatalogCache, syncPendingActions } from '../../infrastructure/storage/outboxSync';
 import { getSupabaseClient } from '../../infrastructure/supabase/client';
 import { useAuth } from '../../modules/authentication/AuthContext';
 import { theme } from '../../theme/tokens';
@@ -46,7 +48,10 @@ const MOVEMENTS_PAGE_SIZE = 50;
 
 export function InventoryScreen() {
   const { activeContext, activeBranch, hasPermission } = useAuth();
-  const repo = useMemo(() => new SupabaseInventoryRepository(getSupabaseClient()), []);
+  const db = useMemo(() => getSupabaseClient(), []);
+  const repo = useMemo(() => new SupabaseInventoryRepository(db), [db]);
+  const orderRepo = useMemo(() => new SupabaseOrderRepository(db), [db]);
+  const mgmtRepo = useMemo(() => new SupabaseManagementRepository(db), [db]);
   const canManageInventory = hasPermission('inventory.manage');
 
   const [tab, setTab] = useState<'stock' | 'history'>('stock');
@@ -94,16 +99,26 @@ export function InventoryScreen() {
   const [hasMoreMovements, setHasMoreMovements] = useState(false);
   const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [pendingStockActions, setPendingStockActions] = useState<OfflineActionItem[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
   const load = useCallback(async () => {
     if (!activeContext || !activeBranch) {
       setItems([]);
       setMovements([]);
+      setPendingStockActions([]);
       setHasMoreMovements(false);
       setOfflineMode(false);
       setLoading(false);
       return;
     }
+    const win = getSimpleDateWindow(movFilter, customDate);
+    if (!win) {
+      setErrorMsg('Enter a valid date as YYYY-MM-DD.');
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setErrorMsg(null);
     setOfflineMode(false);
@@ -111,14 +126,15 @@ export function InventoryScreen() {
     const pendingActions = await offlineStore
       .listPendingActions(activeContext.business.id)
       .catch(() => []);
-    const pendingStockAdjusts = pendingActions.filter(
+    const pendingAdjusts = pendingActions.filter(
       (a) => a.kind === 'stock_adjust' && a.branchId === activeBranch.id
     );
+    setPendingStockActions(pendingAdjusts);
 
     const applyLocalAdjustsToStock = (list: IngredientStock[]): IngredientStock[] => {
-      if (pendingStockAdjusts.length === 0) return list;
+      if (pendingAdjusts.length === 0) return list;
       const deltaMap = new Map<string, number>();
-      for (const act of pendingStockAdjusts) {
+      for (const act of pendingAdjusts) {
         const p = act.payload as Record<string, unknown>;
         const ingId = String(p.ingredientId ?? '');
         deltaMap.set(ingId, (deltaMap.get(ingId) ?? 0) + Number(p.delta ?? 0));
@@ -129,80 +145,107 @@ export function InventoryScreen() {
       }));
     };
 
-    const stockCacheKey = `inventory_stock_${activeContext.business.id}_${activeBranch.id}`;
-    const movCacheKey = `inventory_movements_${activeBranch.id}_${movFilter}_${customDate}`;
-
-    try {
-      if (tab === 'stock') {
-        const stockList = await repo.fetchIngredientsWithStock(
-          activeContext.business.id,
-          activeBranch.id
-        );
-        void offlineStore.saveCache(stockCacheKey, stockList);
-        setItems(applyLocalAdjustsToStock(stockList));
-      } else {
-        const win = getSimpleDateWindow(movFilter, customDate);
-        if (!win) {
-          setErrorMsg('Enter a valid date as YYYY-MM-DD.');
-          setLoading(false);
-          return;
-        }
-        const movList = await repo.fetchMovements(activeBranch.id, {
-          startIso: win.startIso,
-          endIso: win.endIso,
-          ascending: false,
-          limit: MOVEMENTS_PAGE_SIZE,
-          offset: 0,
-        });
-        void offlineStore.saveCache(movCacheKey, movList);
-        const localMovs: InventoryMovementItem[] = pendingStockAdjusts.map((a, idx) => {
+    const buildLocalMovements = (): InventoryMovementItem[] => {
+      const startMs = win.startIso ? new Date(win.startIso).getTime() : null;
+      const endMs = win.endIso ? new Date(win.endIso).getTime() : null;
+      return pendingAdjusts
+        .filter((a) => {
+          const ts = new Date(a.createdAt).getTime();
+          if (startMs !== null && ts < startMs) return false;
+          if (endMs !== null && ts >= endMs) return false;
+          return true;
+        })
+        .map((a, idx) => {
           const p = a.payload as Record<string, unknown>;
           return {
             id: -(idx + 1),
             ingredientName: String(p.ingredientName ?? 'Ingredient'),
             unit: String(p.unit ?? ''),
             delta: Number(p.delta ?? 0),
-            reason: `${String(p.reason ?? 'restock')} (Offline)`,
-            note: p.note ? String(p.note) : null,
+            reason: a.status === 'failed' ? 'offline_failed' : 'offline_pending',
+            note: [
+              String(p.reason ?? 'restock') === 'waste'
+                ? 'CONSUMED'
+                : String(p.reason ?? 'restock').toUpperCase(),
+              p.note ? String(p.note) : '',
+              a.status === 'failed' && a.lastError ? `Sync error: ${a.lastError}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · '),
             createdAt: a.createdAt,
           };
-        });
-        setMovements([...localMovs, ...movList]);
-        setHasMoreMovements(movList.length === MOVEMENTS_PAGE_SIZE);
-      }
+        })
+        .reverse();
+    };
+
+    const stockCacheKey = `inventory_stock_${activeContext.business.id}_${activeBranch.id}`;
+    const movCacheKey = `inventory_movements_${activeBranch.id}_${movFilter}_${customDate}`;
+
+    try {
+      const [stockList, movList] = await Promise.all([
+        repo.fetchIngredientsWithStock(activeContext.business.id, activeBranch.id),
+        repo.fetchMovements(activeBranch.id, {
+          startIso: win.startIso,
+          endIso: win.endIso,
+          ascending: false,
+          limit: MOVEMENTS_PAGE_SIZE,
+          offset: 0,
+        }),
+      ]);
+      void offlineStore.saveCache(stockCacheKey, stockList);
+      void offlineStore.saveCache(movCacheKey, movList);
+      setItems(applyLocalAdjustsToStock(stockList));
+      setMovements([...buildLocalMovements(), ...movList]);
+      setHasMoreMovements(movList.length === MOVEMENTS_PAGE_SIZE);
     } catch (e) {
       const norm = normalizeError(e);
       if (norm.code === 'NETWORK_ERROR') {
         setOfflineMode(true);
-        if (tab === 'stock') {
-          const cached = await offlineStore.loadCache<IngredientStock[]>(stockCacheKey).catch(() => null);
-          if (cached) setItems(applyLocalAdjustsToStock(cached.data));
-        } else {
-          const cached = await offlineStore
-            .loadCache<InventoryMovementItem[]>(movCacheKey)
-            .catch(() => null);
-          const localMovs: InventoryMovementItem[] = pendingStockAdjusts.map((a, idx) => {
-            const p = a.payload as Record<string, unknown>;
-            return {
-              id: -(idx + 1),
-              ingredientName: String(p.ingredientName ?? 'Ingredient'),
-              unit: String(p.unit ?? ''),
-              delta: Number(p.delta ?? 0),
-              reason: `${String(p.reason ?? 'restock')} (Offline)`,
-              note: p.note ? String(p.note) : null,
-              createdAt: a.createdAt,
-            };
-          });
-          setMovements([...localMovs, ...(cached?.data ?? [])]);
-          setHasMoreMovements(false);
-        }
+        const [cachedStock, cachedMovs] = await Promise.all([
+          offlineStore.loadCache<IngredientStock[]>(stockCacheKey).catch(() => null),
+          offlineStore.loadCache<InventoryMovementItem[]>(movCacheKey).catch(() => null),
+        ]);
+        if (cachedStock) setItems(applyLocalAdjustsToStock(cachedStock.data));
+        setMovements([...buildLocalMovements(), ...(cachedMovs?.data ?? [])]);
+        setHasMoreMovements(false);
       } else {
         setErrorMsg(norm.userMessage);
       }
     } finally {
       setLoading(false);
     }
-  }, [activeContext, activeBranch, tab, movFilter, customDate, repo]);
+  }, [activeContext, activeBranch, movFilter, customDate, repo]);
+
+  const syncPendingStock = async () => {
+    if (!activeContext || syncing) return;
+    setSyncing(true);
+    setErrorMsg(null);
+    try {
+      const res = await syncPendingActions({
+        businessId: activeContext.business.id,
+        includeFailed: true,
+        orderRepo,
+        invRepo: repo,
+        mgmtRepo,
+      });
+      if (res.failed > 0) {
+        setErrorMsg(`${res.failed} offline stock adjustment(s) failed to sync.`);
+      }
+      await load();
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const pendingByIngredient = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of pendingStockActions) {
+      const p = a.payload as Record<string, unknown>;
+      const id = String(p.ingredientId ?? '');
+      map.set(id, (map.get(id) ?? 0) + Number(p.delta ?? 0));
+    }
+    return map;
+  }, [pendingStockActions]);
 
   const loadMoreMovements = useCallback(async () => {
     if (!activeBranch || loadingMoreMovements || !hasMoreMovements) return;
@@ -548,6 +591,18 @@ export function InventoryScreen() {
         />
       ) : null}
 
+      {pendingStockActions.length > 0 ? (
+        <Card style={{ marginBottom: theme.spacing.md, backgroundColor: theme.colors.warningSoft }}>
+          <View style={styles.row}>
+            <Text style={styles.itemName}>Pending Sync ({pendingStockActions.length})</Text>
+            <Button label="Sync Now" onPress={syncPendingStock} loading={syncing} />
+          </View>
+          <Text style={styles.meta}>
+            Stock adjustments saved locally while offline. Not yet confirmed on server.
+          </Text>
+        </Card>
+      ) : null}
+
       {tab === 'stock' ? (
         <FlatList
           data={items}
@@ -564,11 +619,21 @@ export function InventoryScreen() {
           }
           renderItem={({ item }) => {
             const status = classifyStock(item.quantity, item.lowStockThreshold);
+            const pendingDelta = pendingByIngredient.get(item.id);
             return (
-              <Card>
+              <Card style={pendingDelta !== undefined ? styles.offlineCard : undefined}>
                 <View style={styles.row}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.itemName}>{item.name}</Text>
+                    <View style={styles.nameBadgeRow}>
+                      <Text style={styles.itemName}>{item.name}</Text>
+                      {pendingDelta !== undefined ? (
+                        <View style={styles.offlineBadge}>
+                          <Text style={styles.offlineBadgeText}>
+                            OFFLINE {pendingDelta >= 0 ? `+${pendingDelta}` : pendingDelta} {item.unit}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text
                       style={[
                         styles.qty,
@@ -613,28 +678,55 @@ export function InventoryScreen() {
               {loading ? 'Loading...' : 'No stock movements for this period.'}
             </Text>
           }
-          renderItem={({ item }) => (
-            <Card>
-              <View style={styles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.itemName}>{item.ingredientName}</Text>
-                  <Text style={styles.meta}>
-                    {(item.reason === 'waste' ? 'consumed' : item.reason).toUpperCase()}
-                    {item.note ? ` · ${item.note}` : ''}
+          renderItem={({ item }) => {
+            const isOffline =
+              item.reason === 'offline_pending' || item.reason === 'offline_failed';
+            const isFailed = item.reason === 'offline_failed';
+            return (
+              <Card style={isOffline ? styles.offlineCard : undefined}>
+                <View style={styles.row}>
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.nameBadgeRow}>
+                      <Text style={styles.itemName}>{item.ingredientName}</Text>
+                      {isOffline ? (
+                        <View
+                          style={[
+                            styles.offlineBadge,
+                            isFailed && { backgroundColor: '#FEE2E2', borderColor: '#DC2626' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.offlineBadgeText,
+                              isFailed && { color: '#B91C1C' },
+                            ]}
+                          >
+                            {isFailed ? 'OFFLINE · SYNC FAILED' : 'OFFLINE · PENDING SYNC'}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.meta}>
+                      {isOffline
+                        ? item.note ?? 'OFFLINE'
+                        : `${(item.reason === 'waste' ? 'consumed' : item.reason).toUpperCase()}${
+                            item.note ? ` · ${item.note}` : ''
+                          }`}
+                    </Text>
+                    <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.delta,
+                      { color: item.delta >= 0 ? theme.colors.success : theme.colors.danger },
+                    ]}
+                  >
+                    {item.delta >= 0 ? `+${item.delta}` : item.delta} {item.unit}
                   </Text>
-                  <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
                 </View>
-                <Text
-                  style={[
-                    styles.delta,
-                    { color: item.delta >= 0 ? theme.colors.success : theme.colors.danger },
-                  ]}
-                >
-                  {item.delta >= 0 ? `+${item.delta}` : item.delta} {item.unit}
-                </Text>
-              </View>
-            </Card>
-          )}
+              </Card>
+            );
+          }}
           ListFooterComponent={
             hasMoreMovements ? (
               <View style={{ paddingVertical: theme.spacing.md }}>
@@ -962,6 +1054,26 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, fontWeight: '600', color: theme.colors.textPrimary },
   chipTextActive: { color: theme.colors.textInverse },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  nameBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  offlineCard: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#F59E0B',
+    borderLeftWidth: 4,
+    borderLeftColor: '#D97706',
+  },
+  offlineBadge: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#D97706',
+    borderRadius: theme.radii.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  offlineBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#B45309',
+  },
   itemName: { fontSize: 16, fontWeight: '600', color: theme.colors.textPrimary },
   qty: { fontSize: 14, fontWeight: '700', color: theme.colors.success, marginTop: 4 },
   meta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
