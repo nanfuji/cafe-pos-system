@@ -222,24 +222,32 @@ export function AuthProvider({
     };
   }, [session?.user.id, activeContext?.business.id, orderRepo, invRepo, mgmtRepo]);
 
-  // Single active session check: keep session alive (1h TTL) & kick out if invalidated
+  // Single active session check: Realtime instant kickout + 5-min fallback & foreground check
   useEffect(() => {
-    if (!session?.user.id) return;
+    const uid = session?.user.id;
+    if (!uid) return;
     let cancelled = false;
+    let myToken: string | null = null;
+
+    const forceDisplacedSignOut = async () => {
+      if (cancelled) return;
+      setSessionNotice('Signed out because this account was signed in on another device.');
+      await repo.signOutLocal().catch(() => {});
+      await offlineStore.clearAuthAndCatalogCaches(sessionUserIdRef.current).catch(() => {});
+      invalidateCatalogCache();
+      setSession(null);
+      setContexts([]);
+      setSelectedBusinessId(null);
+      setSelectedBranchId(null);
+    };
 
     const checkSession = async () => {
       try {
-        const token = await getOrCreateDeviceToken();
+        const token = myToken ?? (await getOrCreateDeviceToken());
+        myToken = token;
         const valid = await repo.verifyActiveSession(token);
         if (!cancelled && !valid) {
-          setSessionNotice('Signed out because this account was signed in on another device.');
-          await repo.signOutLocal().catch(() => {});
-          await offlineStore.clearAuthAndCatalogCaches(sessionUserIdRef.current).catch(() => {});
-          invalidateCatalogCache();
-          setSession(null);
-          setContexts([]);
-          setSelectedBusinessId(null);
-          setSelectedBranchId(null);
+          await forceDisplacedSignOut();
         }
       } catch {
         // Ignore network errors while offline so offline POS continues uninterrupted
@@ -254,10 +262,44 @@ export function AuthProvider({
       if (state === 'active') void checkSession();
     });
 
+    const onWindowFocus = () => {
+      void checkSession();
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('focus', onWindowFocus);
+    }
+
+    const db = getSupabaseClient();
+    const channel = db
+      .channel(`active_session_${uid}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_active_sessions',
+          filter: `user_id=eq.${uid}`,
+        },
+        async (payload) => {
+          const nextToken = (payload.new as { session_token?: string } | null)?.session_token;
+          if (!nextToken) return;
+          const token = myToken ?? (await getOrCreateDeviceToken());
+          myToken = token;
+          if (nextToken !== token) {
+            await forceDisplacedSignOut();
+          }
+        }
+      )
+      .subscribe();
+
     return () => {
       cancelled = true;
       clearInterval(timer);
       appSub.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('focus', onWindowFocus);
+      }
+      void db.removeChannel(channel);
     };
   }, [session?.user.id, repo]);
 
