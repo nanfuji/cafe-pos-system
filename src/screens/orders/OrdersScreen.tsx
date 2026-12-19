@@ -90,6 +90,7 @@ export function OrdersScreen() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [lastReceiptNo, setLastReceiptNo] = useState(0);
   const [productNameMap, setProductNameMap] = useState<Record<string, string>>({});
+  const [showAllExpenses, setShowAllExpenses] = useState(false);
 
   const loadOrders = useCallback(async () => {
     if (!activeBranch || !activeContext) {
@@ -249,8 +250,19 @@ export function OrdersScreen() {
   }, [pendingActions, dateFilter, customDate]);
 
   const displayExpenses = useMemo(
-    () => [...matchingPendingExpenses, ...expenses],
+    () =>
+      [...matchingPendingExpenses, ...expenses].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      ),
     [matchingPendingExpenses, expenses]
+  );
+
+  const visibleExpenses = useMemo(
+    () =>
+      dateFilter === 'all' && !showAllExpenses
+        ? displayExpenses.slice(0, 5)
+        : displayExpenses,
+    [displayExpenses, dateFilter, showAllExpenses]
   );
 
   const effectiveRegister = useMemo<RegisterSummary | null>(() => {
@@ -856,10 +868,19 @@ export function OrdersScreen() {
 
               {displayExpenses.length > 0 ? (
                 <View style={styles.expenseList}>
-                  <Text style={[styles.meta, { fontWeight: '700', marginBottom: 4 }]}>
-                    Expenses ({displayExpenses.length})
-                  </Text>
-                  {displayExpenses.map((ex) => {
+                  <View style={[styles.row, { marginBottom: 4 }]}>
+                    <Text style={[styles.meta, { fontWeight: '700' }]}>
+                      Expenses ({displayExpenses.length})
+                    </Text>
+                    {dateFilter === 'all' && displayExpenses.length > 5 ? (
+                      <Pressable onPress={() => setShowAllExpenses((v) => !v)}>
+                        <Text style={styles.link}>
+                          {showAllExpenses ? 'Show less' : 'See more'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {visibleExpenses.map((ex) => {
                     const isLocal = ex.id.startsWith('offline-');
                     return (
                       <Pressable
