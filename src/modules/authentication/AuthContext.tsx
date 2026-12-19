@@ -262,8 +262,11 @@ export function AuthProvider({
 
     void checkSession();
     const timer = setInterval(() => {
+      if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       void checkSession();
-    }, 300_000);
+    }, 15_000);
     const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') void checkSession(true);
     });
