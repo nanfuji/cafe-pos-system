@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
     borderRadius: theme.radii.md,
     paddingHorizontal: theme.spacing.md,
-    fontSize: 15,
+    fontSize: 16,
     color: theme.colors.textPrimary,
   },
   banner: {

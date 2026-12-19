@@ -40,7 +40,7 @@ function AstroTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
         borderTopWidth: 1,
         borderTopColor: theme.colors.border,
         paddingTop: 6,
-        paddingBottom: Math.max(insets.bottom, 6),
+        paddingBottom: Platform.OS === 'web' ? Math.max(insets.bottom, 20) : Math.max(insets.bottom, 12),
         paddingHorizontal: 6,
         gap: 4,
       }}
@@ -135,6 +135,13 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       document.title = 'Astro';
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta) {
+        meta.setAttribute(
+          'content',
+          'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+        );
+      }
       return;
     }
     if (__DEV__ || !Updates.isEnabled) return;
