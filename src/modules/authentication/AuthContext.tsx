@@ -241,7 +241,7 @@ export function AuthProvider({
       setSelectedBranchId(null);
     };
 
-    const checkSession = async () => {
+    const checkSession = async (retryOnNetworkWake = false) => {
       try {
         const token = myToken ?? (await getOrCreateDeviceToken());
         myToken = token;
@@ -250,7 +250,13 @@ export function AuthProvider({
           await forceDisplacedSignOut();
         }
       } catch {
-        // Ignore network errors while offline so offline POS continues uninterrupted
+        // Ignore network errors while offline so offline POS continues uninterrupted;
+        // on app/tab wake, retry once after 1.5s in case mobile Wi-Fi is still reconnecting.
+        if (retryOnNetworkWake && !cancelled) {
+          setTimeout(() => {
+            if (!cancelled) void checkSession(false);
+          }, 1500);
+        }
       }
     };
 
@@ -259,14 +265,18 @@ export function AuthProvider({
       void checkSession();
     }, 300_000);
     const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void checkSession();
+      if (state === 'active') void checkSession(true);
     });
 
-    const onWindowFocus = () => {
-      void checkSession();
+    const onWebWake = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void checkSession(true);
+      }
     };
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.addEventListener('focus', onWindowFocus);
+      window.addEventListener('focus', onWebWake);
+      window.addEventListener('pageshow', onWebWake);
+      document.addEventListener('visibilitychange', onWebWake);
     }
 
     const db = getSupabaseClient();
@@ -290,14 +300,20 @@ export function AuthProvider({
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void checkSession(true);
+        }
+      });
 
     return () => {
       cancelled = true;
       clearInterval(timer);
       appSub.remove();
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.removeEventListener('focus', onWindowFocus);
+        window.removeEventListener('focus', onWebWake);
+        window.removeEventListener('pageshow', onWebWake);
+        document.removeEventListener('visibilitychange', onWebWake);
       }
       void db.removeChannel(channel);
     };
