@@ -868,18 +868,9 @@ export function OrdersScreen() {
 
               {displayExpenses.length > 0 ? (
                 <View style={styles.expenseList}>
-                  <View style={[styles.row, { marginBottom: 4 }]}>
-                    <Text style={[styles.meta, { fontWeight: '700' }]}>
-                      Expenses ({displayExpenses.length})
-                    </Text>
-                    {dateFilter === 'all' && displayExpenses.length > 5 ? (
-                      <Pressable onPress={() => setShowAllExpenses((v) => !v)}>
-                        <Text style={styles.link}>
-                          {showAllExpenses ? 'Show less' : 'See more'}
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
+                  <Text style={[styles.meta, { fontWeight: '700', marginBottom: 4 }]}>
+                    Expenses ({displayExpenses.length})
+                  </Text>
                   {visibleExpenses.map((ex) => {
                     const isLocal = ex.id.startsWith('offline-');
                     return (
@@ -909,6 +900,16 @@ export function OrdersScreen() {
                       </Pressable>
                     );
                   })}
+                  {dateFilter === 'all' && displayExpenses.length > 5 ? (
+                    <Pressable
+                      onPress={() => setShowAllExpenses((v) => !v)}
+                      style={{ alignSelf: 'flex-start', marginTop: 4 }}
+                    >
+                      <Text style={styles.link}>
+                        {showAllExpenses ? 'Show less' : 'See More'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : null}
             </Card>
