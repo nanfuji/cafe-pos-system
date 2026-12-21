@@ -169,9 +169,11 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <AuthProvider>
-        <NavigationContainer documentTitle={{ formatter: () => 'Astro' }}>
-          <RootNavigator />
-        </NavigationContainer>
+        {splashDone ? (
+          <NavigationContainer documentTitle={{ formatter: () => 'Astro' }}>
+            <RootNavigator />
+          </NavigationContainer>
+        ) : null}
       </AuthProvider>
       {!splashDone ? <SplashOverlay onFinish={() => setSplashDone(true)} /> : null}
     </SafeAreaProvider>
