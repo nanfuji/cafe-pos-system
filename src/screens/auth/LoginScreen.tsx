@@ -101,6 +101,8 @@ export function LoginScreen() {
                   onChangeText={setFullName}
                   placeholder="Juan Dela Cruz"
                   autoCapitalize="words"
+                  returnKeyType="next"
+                  onSubmitEditing={() => { if (!busy) void handleSubmit(); }}
                 />
               ) : null}
 
@@ -112,6 +114,8 @@ export function LoginScreen() {
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
+                returnKeyType={mode === 'reset' ? 'send' : 'go'}
+                onSubmitEditing={() => { if (!busy) void handleSubmit(); }}
               />
 
               {mode !== 'reset' ? (
@@ -122,6 +126,8 @@ export function LoginScreen() {
                   placeholder="Minimum 8 characters"
                   secureTextEntry
                   autoCapitalize="none"
+                  returnKeyType={mode === 'signup' ? 'next' : 'go'}
+                  onSubmitEditing={() => { if (!busy) void handleSubmit(); }}
                 />
               ) : null}
 
@@ -133,6 +139,8 @@ export function LoginScreen() {
                   placeholder="Re-enter your password"
                   secureTextEntry
                   autoCapitalize="none"
+                  returnKeyType="go"
+                  onSubmitEditing={() => { if (!busy) void handleSubmit(); }}
                 />
               ) : null}
 
