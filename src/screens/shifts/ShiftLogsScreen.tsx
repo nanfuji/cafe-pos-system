@@ -30,6 +30,14 @@ function formatDuration(clockInIso: string, clockOutIso: string | null): string 
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+function formatHoursSummary(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m === 0) return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
 export function ShiftLogsScreen() {
   const { activeContext, session } = useAuth();
   const repo = useMemo(() => new SupabaseManagementRepository(getSupabaseClient()), []);
@@ -133,6 +141,23 @@ export function ShiftLogsScreen() {
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   }, [totalMinutes]);
 
+  const accountSummaries = useMemo(() => {
+    const map = new Map<string, { userId: string; fullName: string; minutes: number }>();
+    for (const s of shifts) {
+      const startMs = new Date(s.clockInAt).getTime();
+      const endMs = s.clockOutAt ? new Date(s.clockOutAt).getTime() : Date.now();
+      const mins = Math.max(0, Math.round((endMs - startMs) / 60000));
+      const key = s.userId;
+      const existing = map.get(key);
+      if (existing) {
+        existing.minutes += mins;
+      } else {
+        map.set(key, { userId: s.userId, fullName: s.fullName, minutes: mins });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.minutes - a.minutes);
+  }, [shifts]);
+
   return (
     <Screen style={{ padding: theme.spacing.lg }}>
       <View style={styles.header}>
@@ -183,6 +208,19 @@ export function ShiftLogsScreen() {
             <Text style={styles.summaryVal}>{totalHoursLabel}</Text>
           </View>
         </View>
+        {accountSummaries.length > 0 ? (
+          <View style={styles.accountList}>
+            <Text style={[styles.meta, { fontWeight: '700', marginBottom: 4 }]}>
+              Logged Accounts
+            </Text>
+            {accountSummaries.map((acc) => (
+              <Text key={acc.userId} style={styles.accountLine}>
+                {acc.fullName}
+                {acc.userId === session?.user.id ? ' (You)' : ''} - {formatHoursSummary(acc.minutes)}
+              </Text>
+            ))}
+          </View>
+        ) : null}
       </Card>
 
       <FlatList
@@ -265,6 +303,14 @@ const styles = StyleSheet.create({
   customRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
   summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   summaryVal: { fontSize: 18, fontWeight: '700', color: theme.colors.primary, marginTop: 2 },
+  accountList: {
+    marginTop: theme.spacing.sm,
+    paddingTop: theme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+    gap: 2,
+  },
+  accountLine: { fontSize: 14, fontWeight: '600', color: theme.colors.textPrimary },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   name: { fontSize: 16, fontWeight: '700', color: theme.colors.textPrimary },
   duration: { fontSize: 14, fontWeight: '700', color: theme.colors.accent },
